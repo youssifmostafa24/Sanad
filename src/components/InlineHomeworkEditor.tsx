@@ -33,6 +33,8 @@ interface InlineHomeworkEditorProps {
   studentSurahRatings?: Record<number, SurahMemorizationStatus>;
   onUpdateSurahStatus?: (surahNumber: number, status: SurahMemorizationStatus) => void;
   isTeacherMode?: boolean;
+  currentTaskType?: 'hifz' | 'murajaa' | 'third';
+  onSelectTaskType?: (type: 'hifz' | 'murajaa' | 'third') => void;
 }
 
 interface HistorySnapshot {
@@ -57,7 +59,20 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
   studentSurahRatings,
   onUpdateSurahStatus,
   isTeacherMode = false,
+  currentTaskType,
+  onSelectTaskType,
 }) => {
+  const [activeTaskType, setActiveTaskType] = useState<'hifz' | 'murajaa' | 'third'>(() => {
+    if (currentTaskType) return currentTaskType;
+    const lower = (taskTitle || '').toLowerCase();
+    if (lower.includes('read') || lower.includes('home') || lower.includes('3rd') || taskTitle.includes('قراءة')) {
+      return 'third';
+    }
+    if (lower.includes('review') || taskTitle.includes('مراجعة')) {
+      return 'murajaa';
+    }
+    return 'hifz';
+  });
   const [isFreeWriting, setIsFreeWriting] = useState<boolean>(false);
   const [freeText, setFreeText] = useState<string>('');
   const [selectedSurahNumber, setSelectedSurahNumber] = useState<number>(56);
@@ -672,7 +687,13 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
               id="homework-dialog-title"
               className="font-bold text-sm sm:text-base text-[#0E5C56] leading-none truncate"
             >
-              {taskTitle}
+              {activeTaskType === 'third'
+                ? 'Read at home (قراءة منزلية)'
+                : activeTaskType === 'murajaa'
+                ? 'Review (مراجعة)'
+                : activeTaskType === 'hifz'
+                ? 'Hifz (حفظ)'
+                : taskTitle}
             </h2>
           </div>
 
@@ -748,6 +769,35 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
           </div>
         </div>
 
+        {/* Task Type Options: Hifz, Review, Read at home */}
+        <div className="flex items-center gap-1.5 p-1 bg-[#FAF6EE] border border-[#E4DCC8] rounded-xl mb-3 shrink-0">
+          {[
+            { id: 'hifz', label: 'Hifz (حفظ)' },
+            { id: 'murajaa', label: 'Review (مراجعة)' },
+            { id: 'third', label: 'Read at home (قراءة منزلية)' },
+          ].map((t) => {
+            const isSelected = activeTaskType === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  const newType = t.id as 'hifz' | 'murajaa' | 'third';
+                  setActiveTaskType(newType);
+                  onSelectTaskType?.(newType);
+                }}
+                className={`flex-1 py-1 px-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap truncate ${
+                  isSelected
+                    ? 'bg-[#0E5C56] text-white shadow-2xs'
+                    : 'text-[#5B6478] hover:bg-white/80'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Dialog Body (scrolls internally if needed) */}
         <div className="flex-1 overflow-y-auto space-y-3.5 pr-0.5" style={{ WebkitOverflowScrolling: 'touch' }}>
           {isFreeWriting ? (
@@ -770,12 +820,14 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
                   {detectedSurah ? `سورة ${detectedSurah.arabicName}` : 'التقييم'}
                 </span>
                 <div className="flex items-center gap-2">
-                  <GradeBadge
-                    grade={grade ?? null}
-                    editable={isTeacherMode}
-                    onChange={handleGradeChange}
-                    idPrefix="free-grade"
-                  />
+                  {activeTaskType !== 'third' && (
+                    <GradeBadge
+                      grade={grade ?? null}
+                      editable={isTeacherMode}
+                      onChange={handleGradeChange}
+                      idPrefix="free-grade"
+                    />
+                  )}
                   {detectedSurah && (
                     <button
                       type="button"
@@ -881,17 +933,19 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
                   </button>
                 </div>
 
-                {/* Grade Badge (next to 22 / To field) */}
-                <div className="shrink-0 flex flex-col gap-1">
-                  <span className="text-[11px] font-semibold text-[#5B6478] px-1 text-center">Grade</span>
-                  <GradeBadge
-                    grade={grade ?? null}
-                    editable={isTeacherMode}
-                    onChange={handleGradeChange}
-                    idPrefix="modal-grade"
-                    size="editor"
-                  />
-                </div>
+                {/* Grade Badge (next to 22 / To field - hidden when task type is Read at home) */}
+                {activeTaskType !== 'third' && (
+                  <div className="shrink-0 flex flex-col gap-1">
+                    <span className="text-[11px] font-semibold text-[#5B6478] px-1 text-center">Grade</span>
+                    <GradeBadge
+                      grade={grade ?? null}
+                      editable={isTeacherMode}
+                      onChange={handleGradeChange}
+                      idPrefix="modal-grade"
+                      size="editor"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Row 3: [‹  السورة كاملة  ›] */}

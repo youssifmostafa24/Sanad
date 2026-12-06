@@ -21,6 +21,7 @@ export interface Entry {
   fourthGrade?: GradeValue | null;
   homeworkCount?: number; // 1, 2, 3, or 4
   onTimeScore?: number | null; // Evaluation for lesson entry punctuality (60-100)
+  focusScore?: number | null; // Evaluation for lesson focus/attention percentage (e.g. 60-100)
 }
 
 export interface ManualWeeklyStars {
@@ -48,6 +49,21 @@ export interface FocusPoint {
   updatedAt: string;
 }
 
+export type VideoCategory = 'Islamic Stories' | 'سيرة' | 'تفسير' | 'قصص قرآني' | 'أخرى';
+
+export interface VideoLesson {
+  id: string;
+  title: string; // Video title (English YouTube title)
+  url: string;
+  category?: VideoCategory | string; // نوع الفيديو: سيرة | تفسير | قصص قرآني
+  notes?: string;
+  createdAt: string;
+  sharedStudentIds: string[]; // IDs of students this video is shared with
+  watchedByStudentIds: string[]; // IDs of students who marked it as listened/watched
+  quizScore?: number | null; // Optional quiz score (0-10) for current student context
+  quizScores?: Record<string, number | null>; // Map of studentId -> quiz score (0-10)
+}
+
 export interface Student {
   id: string;
   name: string;
@@ -67,6 +83,25 @@ export interface Student {
   motivationalMessage?: string; // Teacher custom motivational message displayed in the weekly star banner
   shareToken?: string; // Revocable security token for student direct link
   visibleTabs?: StudentTopNavTab[]; // Per-student tab visibility configuration
+  trackOnTime?: boolean; // Whether to track and display on-time punctuality score (default: true)
+  showOnTime?: boolean; // Backwards compatible alias for on-time badge
+  showFocusScore?: boolean; // Future feature: whether to display focus/attention percentage on homework slides
+  focusScore?: number; // Default session focus percentage
+  videoOfDayId?: string; // Optional stored ID for Video of the Day
+  videoOfDayDate?: string; // YYYY-MM-DD date when videoOfDayId was picked
+  visibleLearnSections?: LearnSection[]; // Per-student learn sub-sections ['videos', 'tajweed']
+}
+
+export type LearnSection = 'videos' | 'tajweed';
+
+export type TajweedStatus = 'not_started' | 'learning' | 'mastered';
+
+export interface TajweedTopic {
+  id: string;
+  title: string;
+  subtitle?: string;
+  htmlContent?: string;
+  createdAt?: string;
 }
 
 export type UserRole = 'student' | 'parent' | 'teacher';

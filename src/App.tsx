@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
-import { Family, Student, Entry, SurahMemorizationStatus, GradeValue, ManualWeeklyStars, AuthState, StudentTopNavTab, FocusPoint } from './types';
+import { Family, Student, Entry, SurahMemorizationStatus, GradeValue, ManualWeeklyStars, AuthState, StudentTopNavTab, FocusPoint, LearnSection } from './types';
 import { getMigratedFocusPoints } from './utils/notesUtils';
 import { getInitialData } from './data/seedData';
 import {
@@ -19,6 +19,7 @@ import { WeeklyStarBand } from './components/WeeklyStarBand';
 import { TopNavGridBar } from './components/TopNavGridBar';
 import { AppBottomBar } from './components/AppBottomBar';
 import { StudentVideosView } from './components/StudentVideosView';
+import { LearnView } from './components/LearnView';
 import { TeacherPasswordModal } from './components/TeacherPasswordModal';
 import { StudentReadingCard } from './components/StudentTopSection';
 import { StudentMemorizationSummaryView } from './components/StudentMemorizationSummaryView';
@@ -29,6 +30,7 @@ import { StudentAttendanceModal } from './components/StudentAttendanceModal';
 import { SurahProgressModal } from './components/SurahProgressModal';
 import { StudentSettingsModal } from './components/StudentSettingsModal';
 import { VoiceHomeworkModal } from './components/VoiceHomeworkModal';
+import { ParentReportModal } from './components/ParentReportModal';
 import { getStoredAuthState, setStoredAuthState } from './utils/authUtils';
 import { canEdit } from './utils/permissions';
 import { normalizeQuranHomeworkText } from './data/quranSurahs';
@@ -49,6 +51,7 @@ import {
   saveWeeklyStarSettingsInSupabase,
   subscribeToSupabaseChanges,
   syncAllLocalDataToSupabase,
+  updateStudentTrackOnTimeInSupabase,
 } from './services/supabaseService';
 
 const STORAGE_KEY = 'sanad_homework_data_v5';
@@ -340,6 +343,9 @@ export default function App() {
 
   // Smart Voice Dictation Modal State
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState<boolean>(false);
+
+  // Parent Report Modal State (Teacher Mode Only)
+  const [isParentReportOpen, setIsParentReportOpen] = useState<boolean>(false);
 
   // Header auto-hide on scroll-down, show on scroll-up
   const [headerVisible, setHeaderVisible] = useState<boolean>(true);
@@ -685,97 +691,47 @@ export default function App() {
     setVisibleYearMonth({ year: n.getFullYear(), month: n.getMonth() + 1 });
   }, [activeStudentId]);
 
-  // 1.4 SCROLL BEHAVIOR: Reading, Memorization summary and Focus Notes ALWAYS open at the TOP
-  // (scrollTop = 0), every time the tab is opened and every time the student is switched.
-  // The HOMEWORK tab is NOT reset here: it opens at the END of the list (see the block below).
-  useEffect(() => {
+  // 1.4 SCROLL BEHAVIOR: Reading, Progress, Videos, and Notes open at the top.
+  // Homework tab specifically opens directly at the VERY BOTTOM like WhatsApp (instant, zero visual jump/flicker).
+  // Using useLayoutEffect sets scrollTop BEFORE the browser paints, completely eliminating any visible movement.
+  const isInitialPositioningRef = useRef<boolean>(false);
+  const lastScrolledStudentRef = useRef<string | null>(null);
+  const prevActiveTabRef = useRef<StudentTopNavTab>(activeTab);
+
+  useLayoutEffect(() => {
     if (activeTab === 'reading') {
       if (readingScrollRef.current) readingScrollRef.current.scrollTop = 0;
-    } else if (activeTab === 'summary') {
+    } else if (activeTab === 'progress') {
       if (summaryScrollRef.current) summaryScrollRef.current.scrollTop = 0;
-    } else if (activeTab === 'focus') {
+    } else if (activeTab === 'notes') {
       if (focusScrollRef.current) focusScrollRef.current.scrollTop = 0;
+    } else if (activeTab === 'homework') {
+      if (scrollContainerRef.current) {
+        isInitialPositioningRef.current = true;
+        scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+        requestAnimationFrame(() => {
+          isInitialPositioningRef.current = false;
+        });
+      }
     }
   }, [activeTab, activeStudentId]);
 
-  // ---------------------------------------------------------------------------
-  // HOMEWORK TAB: open ALREADY positioned at the END of the list (the latest homework),
-  // before the first paint, so the user never sees the list at the top or any jump.
-  // ---------------------------------------------------------------------------
-  // True for a moment after a programmatic scroll, so handleScroll doesn't flash the floating month pill.
-  const programmaticScrollRef = useRef<boolean>(false);
-  const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const pinHomeworkToEnd = () => {
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    programmaticScrollRef.current = true;
-    if (programmaticScrollTimerRef.current) clearTimeout(programmaticScrollTimerRef.current);
-    programmaticScrollTimerRef.current = setTimeout(() => {
-      programmaticScrollRef.current = false;
-    }, 150);
-    container.style.scrollBehavior = 'auto'; // never animate the initial positioning
-    container.scrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
-  };
-
-  // Runs synchronously after the DOM is built and BEFORE the browser paints:
-  // on first open, when returning to the Homework tab, and when switching student.
+  // When displayedEntries populate or change for active student in homework tab, maintain bottom position before paint
   useLayoutEffect(() => {
-    if (currentView !== 'family' || activeTab !== 'homework') return;
-    const container = scrollContainerRef.current;
-    if (!container) return;
-
-    let pinned = true;
-    const stopPinning = () => {
-      pinned = false;
-    };
-
-    pinHomeworkToEnd();
-
-    // Keep the list pinned to the end while the layout settles (fonts, late data, avatars),
-    // and stop as soon as the user touches the list or after 1.5s.
-    const content = container.firstElementChild as HTMLElement | null;
-    const ro =
-      typeof ResizeObserver !== 'undefined' && content
-        ? new ResizeObserver(() => {
-            if (pinned) pinHomeworkToEnd();
-          })
-        : null;
-    if (ro && content) ro.observe(content);
-
-    const fonts = (document as any).fonts;
-    if (fonts && fonts.ready) {
-      fonts.ready.then(() => {
-        if (pinned) pinHomeworkToEnd();
-      });
+    if (activeTab === 'homework' && displayedEntries.length > 0) {
+      if (lastScrolledStudentRef.current !== activeStudentId || prevActiveTabRef.current !== 'homework') {
+        lastScrolledStudentRef.current = activeStudentId;
+        if (scrollContainerRef.current) {
+          isInitialPositioningRef.current = true;
+          scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+          requestAnimationFrame(() => {
+            isInitialPositioningRef.current = false;
+          });
+        }
+      }
     }
-
-    container.addEventListener('touchstart', stopPinning, { passive: true });
-    container.addEventListener('pointerdown', stopPinning, { passive: true });
-    container.addEventListener('wheel', stopPinning, { passive: true });
-    container.addEventListener('keydown', stopPinning);
-    const stopTimer = setTimeout(stopPinning, 1500);
-
-    return () => {
-      pinned = false;
-      clearTimeout(stopTimer);
-      if (ro) ro.disconnect();
-      container.removeEventListener('touchstart', stopPinning);
-      container.removeEventListener('pointerdown', stopPinning);
-      container.removeEventListener('wheel', stopPinning);
-      container.removeEventListener('keydown', stopPinning);
-    };
-  }, [activeTab, activeStudentId, currentView]);
-
-  // If the very first data arrives late (empty list -> has entries), position at the end once.
-  const prevEntriesCountRef = useRef<number>(0);
-  useLayoutEffect(() => {
-    const prev = prevEntriesCountRef.current;
-    prevEntriesCountRef.current = displayedEntries.length;
-    if (prev === 0 && displayedEntries.length > 0 && currentView === 'family' && activeTab === 'homework') {
-      pinHomeworkToEnd();
-    }
-  }, [displayedEntries.length]);
+    prevActiveTabRef.current = activeTab;
+  }, [activeTab, activeStudentId, displayedEntries.length]);
 
   // Helper to scroll only the list container to the target element without scrolling the browser window
   const scrollListToTarget = (target: HTMLElement | null, behavior: ScrollBehavior = 'smooth') => {
@@ -893,45 +849,39 @@ export default function App() {
     }, 60);
   };
 
-  // Handler for single-tapping student tab in bottom switcher: switches student.
-  // The layout effect above positions the new student's list at the end before paint.
+  // Handler for single-tapping student tab in bottom switcher: switches student
   const handleSelectStudent = (studentId: string) => {
     setActiveStudentId(studentId);
+    if (activeTab === 'homework' && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+    }
   };
 
-  // Handler for double-tapping any student tab in the bottom switcher: switch and glide to the latest homework
+  // Handler for double-tapping any student tab in the bottom switcher
   const handleDoubleTapStudent = (studentId: string) => {
     setActiveStudentId(studentId);
-    requestAnimationFrame(() => {
-      const container = scrollContainerRef.current;
-      if (container) {
-        container.scrollTo({
-          top: Math.max(0, container.scrollHeight - container.clientHeight),
-          behavior: 'smooth',
-        });
-      }
-    });
+    if (activeTab === 'homework' && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+    }
   };
 
   // Scroll listener: throttled via requestAnimationFrame to guarantee smooth, lag-free scrolling
   const handleScroll = () => {
     if (!scrollContainerRef.current) return;
+    if (isInitialPositioningRef.current) return;
 
-    // Only update isScrolling state once at scroll start to avoid re-rendering entire app on every frame.
-    // Skipped for programmatic scrolls (e.g. opening at the end) so the floating month pill doesn't flash.
-    if (!programmaticScrollRef.current) {
-      if (!isScrollingRef.current) {
-        isScrollingRef.current = true;
-        setIsScrolling(true);
-      }
-      if (scrollTimeoutRef.current) {
-        clearTimeout(scrollTimeoutRef.current);
-      }
-      scrollTimeoutRef.current = setTimeout(() => {
-        isScrollingRef.current = false;
-        setIsScrolling(false);
-      }, 600);
+    // Only update isScrolling state once at scroll start to avoid re-rendering entire app on every frame
+    if (!isScrollingRef.current) {
+      isScrollingRef.current = true;
+      setIsScrolling(true);
     }
+    if (scrollTimeoutRef.current) {
+      clearTimeout(scrollTimeoutRef.current);
+    }
+    scrollTimeoutRef.current = setTimeout(() => {
+      isScrollingRef.current = false;
+      setIsScrolling(false);
+    }, 600);
 
     // Throttle DOM measuring with requestAnimationFrame to prevent layout thrashing and stutter
     if (scrollRafRef.current) return;
@@ -1137,6 +1087,76 @@ export default function App() {
     });
   };
 
+  // Handle copying the last N days (1 to 7) with ALL data onto next scheduled attendance days
+  const handleCopyLastNDays = (n: number, includeGrades: boolean) => {
+    if (!activeStudent || !activeStudent.entries || activeStudent.entries.length === 0) return;
+    const sorted = [...activeStudent.entries].sort((a, b) => b.date.localeCompare(a.date));
+    const lastN = sorted.slice(0, Math.min(n, sorted.length));
+    if (lastN.length === 0) return;
+
+    // Capture and preserve scroll position unchanged
+    const currentScrollTop = scrollContainerRef.current?.scrollTop;
+    skipResetScrollToTopRef.current = true;
+
+    const attendanceSchedule =
+      activeStudent.attendanceDays && activeStudent.attendanceDays.length > 0
+        ? activeStudent.attendanceDays
+        : activeFamily?.attendanceDays || [1, 5];
+
+    // Order chronologically so they are placed in the same order
+    const chronological = [...lastN].reverse();
+    let currDate = sorted[0]?.date || formatLocalDate(new Date());
+
+    const newEntries: Entry[] = [];
+    for (const item of chronological) {
+      const nextDate = getNextAttendanceDate(currDate, attendanceSchedule);
+      currDate = nextDate;
+
+      const newEntry: Entry = {
+        id: generateHomeworkEntryId(activeStudent.id, nextDate),
+        date: nextDate,
+        hifzText: item.hifzText || '',
+        hifzGrade: includeGrades ? item.hifzGrade : null,
+        murajaaText: item.murajaaText || '',
+        murajaaGrade: includeGrades ? item.murajaaGrade : null,
+        thirdText: item.thirdText || '',
+        thirdGrade: includeGrades ? item.thirdGrade : null,
+        fourthText: item.fourthText || '',
+        fourthGrade: includeGrades ? item.fourthGrade : null,
+        homeworkCount: item.homeworkCount || 2,
+        onTimeScore: includeGrades ? item.onTimeScore : null,
+        focusScore: includeGrades ? item.focusScore : null,
+      };
+      newEntries.push(newEntry);
+    }
+
+    setData((prev) => {
+      const updatedStudents = prev.students.map((s) => {
+        if (s.id !== activeStudent.id) return s;
+        return {
+          ...s,
+          entries: [...newEntries, ...s.entries],
+        };
+      });
+      return { ...prev, students: updatedStudents };
+    });
+
+    if (isSupabaseConfigured()) {
+      for (const entry of newEntries) {
+        upsertEntryInSupabase(activeStudent.id, entry).catch((err) =>
+          console.error('Failed to save copied entry to Supabase:', err)
+        );
+      }
+    }
+
+    // Restore scroll position after React state update
+    requestAnimationFrame(() => {
+      if (scrollContainerRef.current && currentScrollTop !== undefined) {
+        scrollContainerRef.current.scrollTop = currentScrollTop;
+      }
+    });
+  };
+
   // Surah Memorization Status Update Handler
   const handleUpdateSurahStatus = (surahNumber: number, status: SurahMemorizationStatus) => {
     if (!activeStudent) return;
@@ -1311,6 +1331,37 @@ export default function App() {
           : st
       ),
     }));
+  };
+
+  // Student Preferences Handler (Track On-Time toggle, Focus Rate toggle/score, Visible top tabs, Learn sections)
+  const handleUpdateStudentPreferences = (
+    studentId: string,
+    preferences: {
+      trackOnTime?: boolean;
+      showOnTime?: boolean;
+      showFocusScore?: boolean;
+      focusScore?: number;
+      visibleTabs?: StudentTopNavTab[];
+      visibleLearnSections?: LearnSection[];
+    }
+  ) => {
+    setData((prev) => ({
+      ...prev,
+      students: prev.students.map((st) =>
+        st.id === studentId
+          ? {
+              ...st,
+              ...preferences,
+            }
+          : st
+      ),
+    }));
+
+    if (preferences.trackOnTime !== undefined && isSupabaseConfigured()) {
+      updateStudentTrackOnTimeInSupabase(studentId, preferences.trackOnTime).catch((err) =>
+        console.warn('Supabase trackOnTime update error:', err)
+      );
+    }
   };
 
   // Student Memorization Focus Notes & Recitation Bookmark Handler
@@ -1535,6 +1586,7 @@ export default function App() {
             onUpdateStudentAttendanceDays={(stId, days) => handleSaveStudentAttendance(stId, days)}
             onUpdateStudentPhoto={handleUpdateStudentPhoto}
             onUpdateStudentShareToken={handleSaveStudentShareToken}
+            onUpdateStudentPreferences={handleUpdateStudentPreferences}
           />
         )}
       </>
@@ -1649,16 +1701,17 @@ export default function App() {
           </div>
         )}
 
-        {/* If Videos Tab is selected, show the dedicated Videos View */}
+        {/* If Learn Tab is selected (internal id: videos), show the Learn View (Videos + Tajweed) */}
         {activeTab === 'videos' && (
           <div
             id="videos-scroll-view"
             className="flex-1 min-h-0 w-full overflow-y-auto relative pt-1 pb-4 sm:pb-6 px-2 sm:px-4"
           >
-            <div className="w-full mx-auto flex flex-col items-stretch space-y-2 max-w-[490px] sm:w-[490px]">
-              <StudentVideosView
+            <div className="w-full mx-auto flex flex-col items-stretch space-y-2 max-w-[640px]">
+              <LearnView
                 student={activeStudent}
                 isTeacherMode={canEditCurrentFamily}
+                allStudents={data.students}
               />
             </div>
           </div>
@@ -1780,11 +1833,25 @@ export default function App() {
                           isHighlighted={entry.id === highlightedEntryId}
                           selectedMonthPrefix={visibleMonthPrefix}
                           studentSurahRatings={activeStudent?.surahRatings}
-                          showOnTime={isYusuf}
+                          showOnTime={
+                            activeStudent?.trackOnTime !== undefined
+                              ? activeStudent.trackOnTime
+                              : activeStudent?.showOnTime !== undefined
+                              ? activeStudent.showOnTime
+                              : true
+                          }
+                          showFocusScore={activeStudent?.showFocusScore ?? false}
+                          focusScore={activeStudent?.focusScore ?? 95}
                           onUpdateEntry={handleUpdateEntry}
                           onDeleteEntry={handleDeleteEntry}
                           onDuplicateEntry={handleDuplicateEntry}
                           onUpdateSurahStatus={handleUpdateSurahStatus}
+                          onOpenSurahInMushaf={(surahNum) => {
+                            if (activeStudent) {
+                              handleUpdateStudentTilawa(activeStudent.id, surahNum, 1);
+                              setActiveTab('reading');
+                            }
+                          }}
                         />
 
                         {/* Weekly Star Band */}
@@ -1844,11 +1911,12 @@ export default function App() {
               })()
             )}
 
-            {/* Teacher / Parent Edit Mode: Single "Repeat +" Button & Voice AI Button */}
+            {/* Teacher / Parent Edit Mode: Single "Repeat +" Button, "Copy last days", & Voice AI Button */}
             {canEditCurrentFamily && (
               <AddHomeworkRow
                 lastEntry={mostRecentStudentEntry}
                 onRepeatLastEntry={handleRepeatLastHomework}
+                onCopyLastNDays={handleCopyLastNDays}
                 onOpenVoiceDictation={() => setIsVoiceModalOpen(true)}
               />
             )}
@@ -1881,6 +1949,7 @@ export default function App() {
         onToggleTeacherMode={handleToggleTeacherMode}
         onOpenTeacherLogin={() => setIsTeacherPasswordModalOpen(true)}
         onOpenVoiceDictation={() => setIsVoiceModalOpen(true)}
+        onOpenParentReport={() => setIsParentReportOpen(true)}
         isSupabaseConnected={isSupabaseConnected}
         authState={authState}
         onLogout={handleLogout}
@@ -1913,6 +1982,14 @@ export default function App() {
         />
       )}
 
+      {/* Parent Report Modal (Teacher Mode Only) */}
+      <ParentReportModal
+        isOpen={isParentReportOpen}
+        onClose={() => setIsParentReportOpen(false)}
+        students={data.students}
+        initialStudent={activeStudent}
+      />
+
       {/* Dedicated Separate Page / Modal for Student Settings (Attendance Days & Direct Share Link) */}
       {settingsStudent && (
         <StudentSettingsModal
@@ -1925,6 +2002,7 @@ export default function App() {
           onUpdateStudentAttendanceDays={(stId, days) => handleSaveStudentAttendance(stId, days)}
           onUpdateStudentPhoto={handleUpdateStudentPhoto}
           onUpdateStudentShareToken={handleSaveStudentShareToken}
+          onUpdateStudentPreferences={handleUpdateStudentPreferences}
         />
       )}
 

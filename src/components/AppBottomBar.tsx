@@ -11,6 +11,7 @@ import {
   RotateCcw,
   LogOut,
   KeyRound,
+  FileText,
 } from 'lucide-react';
 import { Student, AuthState } from '../types';
 
@@ -23,6 +24,7 @@ interface AppBottomBarProps {
   onToggleTeacherMode: () => void;
   onOpenTeacherLogin: () => void;
   onOpenVoiceDictation?: () => void;
+  onOpenParentReport?: () => void;
   isSupabaseConnected: boolean;
   authState: AuthState;
   onLogout: () => void;
@@ -41,6 +43,7 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
   onToggleTeacherMode,
   onOpenTeacherLogin,
   onOpenVoiceDictation,
+  onOpenParentReport,
   isSupabaseConnected,
   authState,
   onLogout,
@@ -272,6 +275,22 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
                   >
                     <Settings className="w-4 h-4 text-[#0E5C56] shrink-0" />
                     <span>Student Settings</span>
+                  </button>
+                )}
+
+                {/* 6. Parent Report (Teacher Mode Only) */}
+                {isTeacherMode && onOpenParentReport && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsMenuOpen(false);
+                      onOpenParentReport();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#1F2A3D] hover:bg-slate-50 cursor-pointer transition-colors"
+                  >
+                    <FileText className="w-4 h-4 text-[#0E5C56] shrink-0" />
+                    <span>Parent report</span>
                   </button>
                 )}
 

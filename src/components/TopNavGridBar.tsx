@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
-import { Home, BookOpen, BarChart2, Play, Target } from 'lucide-react';
+import { Home, BookOpen, BarChart2, GraduationCap, Target } from 'lucide-react';
 import { StudentTopNavTab } from '../types';
 
 interface TopNavGridBarProps {
@@ -12,14 +12,14 @@ interface TopNavGridBarProps {
 interface NavTabConfig {
   id: StudentTopNavTab;
   label: string;
-  icon: React.FC<{ className?: string }>;
+  icon: React.FC<{ className?: string; strokeWidth?: number; style?: React.CSSProperties }>;
 }
 
 const ALL_TABS: NavTabConfig[] = [
   { id: 'homework', label: 'Homework', icon: Home },
   { id: 'reading', label: 'Reading', icon: BookOpen },
   { id: 'progress', label: 'Progress', icon: BarChart2 },
-  { id: 'videos', label: 'Videos', icon: Play },
+  { id: 'videos', label: 'Learn', icon: GraduationCap },
   { id: 'notes', label: 'Notes', icon: Target },
 ];
 
@@ -65,14 +65,17 @@ export const TopNavGridBar: React.FC<TopNavGridBarProps> = ({
       role="tablist"
       aria-label="App Navigation"
       style={{
-        paddingTop: 'env(safe-area-inset-top, 0px)',
         backgroundColor: '#1F5A4E',
+        paddingTop: 'calc(8px + env(safe-area-inset-top, 0px))',
+        paddingBottom: '10px',
+        paddingLeft: '4px',
+        paddingRight: '4px',
       }}
       className="shrink-0 w-full z-40 select-none shadow-md"
       dir="ltr"
     >
-      <div className="w-full max-w-2xl mx-auto h-14 px-1 flex items-center justify-center">
-        <div className={`grid ${gridColsClass} w-full h-full items-center`}>
+      <div className="w-full max-w-2xl mx-auto">
+        <div className={`grid ${gridColsClass} w-full items-center`}>
           {effectiveTabs.map((tab) => {
             const isActive = activeTab === tab.id;
             const Icon = tab.icon;
@@ -84,42 +87,49 @@ export const TopNavGridBar: React.FC<TopNavGridBarProps> = ({
                 role="tab"
                 type="button"
                 aria-selected={isActive}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectTab(tab.id)}
-                className="flex flex-col items-center justify-center h-full cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-white/40 transition-transform active:scale-95 group"
+                className="flex flex-col items-center justify-center min-h-[64px] min-w-[44px] w-full cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-[#E0B84C] focus-visible:ring-offset-2 focus-visible:ring-offset-[#1F5A4E] transition-transform active:scale-[0.96] px-0.5 group"
               >
-                {/* Icon Container: 52x30px rounded pill on active, transparent on inactive */}
+                {/* Tile: 52px wide x 46px high, radius 15px, centered icon 26px */}
                 <div
-                  className={`w-[52px] h-[30px] rounded-full flex items-center justify-center relative transition-all duration-150 ${
-                    isActive ? 'bg-white/20 shadow-xs' : 'bg-transparent'
-                  }`}
+                  className="relative flex items-center justify-center w-[52px] h-[46px] rounded-[15px] transition-all duration-150 shrink-0"
+                  style={{
+                    backgroundColor: isActive ? '#F5EFDD' : 'rgba(255, 255, 255, 0.14)',
+                    boxShadow: isActive ? '0 0 0 2px #E0B84C' : 'none',
+                  }}
                 >
                   <Icon
-                    className={`w-5 h-5 transition-colors duration-150 ${
-                      isActive
-                        ? 'text-white'
-                        : 'text-white/72 group-hover:text-white'
-                    }`}
+                    strokeWidth={2}
+                    className="w-[26px] h-[26px] transition-colors duration-150"
+                    style={{
+                      color: isActive ? '#0E5C56' : '#FFFFFF',
+                    }}
                   />
 
-                  {/* Red unread-count badge on Notes tab (hidden when 0) */}
+                  {/* Notes unread badge: red #E24B4A, white 11px bold text, min-width 18px, height 18px, radius 9px, with a 2px #1F5A4E outline */}
                   {tab.id === 'notes' && unreadNotesCount > 0 && (
                     <span
                       id="notes-unread-badge"
                       aria-label={`${unreadNotesCount} unread notes`}
-                      className="absolute -top-1 -right-1.5 px-1.5 py-0.5 rounded-full bg-[#EF4444] text-white font-sans font-extrabold text-[9px] min-w-[17px] leading-none text-center shadow-xs ring-1 ring-white/60 pointer-events-none"
+                      className="absolute -top-[4px] -right-[3px] flex items-center justify-center px-1 h-[18px] min-w-[18px] rounded-[9px] text-[11px] font-bold text-white leading-none pointer-events-none select-none z-10"
+                      style={{
+                        backgroundColor: '#E24B4A',
+                        boxShadow: '0 0 0 2px #1F5A4E',
+                      }}
                     >
                       {unreadNotesCount}
                     </span>
                   )}
                 </div>
 
-                {/* Short Label: 11px font size */}
+                {/* Label: 12px, 4px below tile; inactive rgba(255,255,255,.85); active #fff with font-weight 700 */}
                 <span
-                  className={`text-[11px] leading-tight tracking-tight mt-0.5 transition-colors duration-150 ${
-                    isActive
-                      ? 'text-white font-bold'
-                      : 'text-white/72 font-medium group-hover:text-white'
-                  }`}
+                  className="text-[12px] leading-tight tracking-tight mt-[4px] whitespace-nowrap text-center transition-colors duration-150"
+                  style={{
+                    color: isActive ? '#FFFFFF' : 'rgba(255, 255, 255, 0.85)',
+                    fontWeight: isActive ? 700 : 500,
+                  }}
                 >
                   {tab.label}
                 </span>

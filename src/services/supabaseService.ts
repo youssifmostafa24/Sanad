@@ -1,5 +1,5 @@
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
-import { Family, Student, Entry, SurahMemorizationStatus, ManualWeeklyStars, GradeValue } from '../types';
+import { Family, Student, Entry, SurahMemorizationStatus, ManualWeeklyStars, GradeValue, VideoLesson, TajweedTopic } from '../types';
 import { getInitialData } from '../data/seedData';
 import { normalizeQuranHomeworkText, QURAN_SURAHS } from '../data/quranSurahs';
 
@@ -265,6 +265,18 @@ export async function fetchAllDataFromSupabase(): Promise<{
           return Array.from(combinedMap.values());
         })(),
         entries: studentEntries,
+        trackOnTime: (stRow as any).track_on_time !== undefined
+          ? Boolean((stRow as any).track_on_time)
+          : (stRow as any).show_on_time !== undefined
+          ? Boolean((stRow as any).show_on_time)
+          : true,
+        showOnTime: (stRow as any).track_on_time !== undefined
+          ? Boolean((stRow as any).track_on_time)
+          : (stRow as any).show_on_time !== undefined
+          ? Boolean((stRow as any).show_on_time)
+          : true,
+        videoOfDayId: (stRow as any).video_of_day_id || undefined,
+        videoOfDayDate: (stRow as any).video_of_day_date || undefined,
       };
     });
 
@@ -441,6 +453,8 @@ export async function syncAllLocalDataToSupabase(data: {
       photo_zoom: s.photoZoom || 1,
       memorization_focus: s.memorizationFocus || null,
       motivational_message: s.motivationalMessage || null,
+      track_on_time: s.trackOnTime ?? s.showOnTime ?? true,
+      show_on_time: s.trackOnTime ?? s.showOnTime ?? true,
     }));
 
     if (studentsToInsert.length > 0) {
@@ -961,6 +975,11 @@ export function subscribeToSupabaseChanges(onDataChange: () => void): () => void
         { event: '*', schema: 'public', table: 'student_weekly_stars' },
         () => onDataChange()
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'video_lessons' },
+        () => onDataChange()
+      )
       .subscribe();
 
     return () => {
@@ -971,3 +990,360 @@ export function subscribeToSupabaseChanges(onDataChange: () => void): () => void
     return () => {};
   }
 }
+
+/**
+ * Video Lessons table operations with Supabase
+ */
+export async function fetchVideosFromSupabase(): Promise<VideoLesson[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('video_lessons')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.warn('Supabase video_lessons query notice:', error.message);
+      return null;
+    }
+
+    if (!data) return [];
+
+    return data.map((row: any) => ({
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      category: row.category || 'Islamic Stories',
+      notes: row.notes || undefined,
+      createdAt: row.created_at ? row.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+      sharedStudentIds: Array.isArray(row.shared_student_ids) ? row.shared_student_ids : [],
+      watchedByStudentIds: Array.isArray(row.watched_by_student_ids) ? row.watched_by_student_ids : [],
+      quizScores: row.quiz_scores && typeof row.quiz_scores === 'object' ? row.quiz_scores : {},
+      quizScore: typeof row.quiz_score === 'number' ? row.quiz_score : null,
+    }));
+  } catch (err) {
+    console.warn('Error fetching video lessons from Supabase:', err);
+    return null;
+  }
+}
+
+export async function upsertVideoInSupabase(video: VideoLesson): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const payload: any = {
+      id: video.id,
+      title: video.title,
+      url: video.url,
+      category: video.category || 'Islamic Stories',
+      notes: video.notes || null,
+      shared_student_ids: video.sharedStudentIds || [],
+      watched_by_student_ids: video.watchedByStudentIds || [],
+      updated_at: new Date().toISOString(),
+    };
+
+    if (video.quizScores !== undefined) {
+      payload.quiz_scores = video.quizScores;
+    }
+    if (video.quizScore !== undefined) {
+      payload.quiz_score = video.quizScore;
+    }
+
+    let { error } = await client.from('video_lessons').upsert(payload, { onConflict: 'id' });
+
+    if (error && (error.message?.includes('quiz_scores') || error.message?.includes('quiz_score'))) {
+      delete payload.quiz_scores;
+      delete payload.quiz_score;
+      const retry = await client.from('video_lessons').upsert(payload, { onConflict: 'id' });
+      error = retry.error;
+    }
+
+    if (error) {
+      console.warn('Error upserting video in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Error upserting video in Supabase:', err);
+    return false;
+  }
+}
+
+export async function updateVideoQuizScoreInSupabase(
+  videoId: string,
+  quizScores: Record<string, number | null>,
+  singleScore?: number | null
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const payload: any = {
+      quiz_scores: quizScores,
+      updated_at: new Date().toISOString(),
+    };
+    if (singleScore !== undefined) {
+      payload.quiz_score = singleScore;
+    }
+
+    let { error } = await client
+      .from('video_lessons')
+      .update(payload)
+      .eq('id', videoId);
+
+    if (error && (error.message?.includes('quiz_scores') || error.message?.includes('quiz_score'))) {
+      console.warn('Note: quiz_scores column not yet migrated in Supabase video_lessons table.');
+      return true;
+    }
+    if (error) {
+      console.warn('Error updating video quiz score in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Error updating video quiz score in Supabase:', err);
+    return false;
+  }
+}
+
+export async function updateVideoWatchedInSupabase(
+  videoId: string,
+  watchedByStudentIds: string[]
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client
+      .from('video_lessons')
+      .update({
+        watched_by_student_ids: watchedByStudentIds,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', videoId);
+
+    if (error) {
+      console.warn('Error updating video watched status in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Error updating video watched status in Supabase:', err);
+    return false;
+  }
+}
+
+export async function updateVideoSharedInSupabase(
+  videoId: string,
+  sharedStudentIds: string[]
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client
+      .from('video_lessons')
+      .update({
+        shared_student_ids: sharedStudentIds,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', videoId);
+
+    if (error) {
+      console.warn('Error updating video shared status in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Error updating video shared status in Supabase:', err);
+    return false;
+  }
+}
+
+export async function deleteVideoFromSupabase(videoId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client.from('video_lessons').delete().eq('id', videoId);
+    if (error) {
+      console.warn('Error deleting video in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Error deleting video in Supabase:', err);
+    return false;
+  }
+}
+
+/**
+ * Optional override for Video of the Day:
+ * Stores the chosen video ID and date on the student's record.
+ * SQL to add these optional columns:
+ *   ALTER TABLE students ADD COLUMN IF NOT EXISTS video_of_day_id TEXT;
+ *   ALTER TABLE students ADD COLUMN IF NOT EXISTS video_of_day_date TEXT;
+ */
+export async function updateStudentVideoOfDayInSupabase(
+  studentId: string,
+  videoId: string,
+  dateStr: string
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client
+      .from('students')
+      .update({
+        video_of_day_id: videoId,
+        video_of_day_date: dateStr,
+      })
+      .eq('id', studentId);
+
+    if (error) {
+      console.warn('Supabase updateStudentVideoOfDay notice (columns may not exist yet):', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Supabase updateStudentVideoOfDay error:', err);
+    return false;
+  }
+}
+
+/**
+ * Tajweed lessons in Supabase:
+ * SQL schema to create the table in Supabase SQL editor:
+ *   CREATE TABLE IF NOT EXISTS tajweed_lessons (
+ *     id TEXT PRIMARY KEY,
+ *     title TEXT NOT NULL,
+ *     subtitle TEXT,
+ *     html_content TEXT NOT NULL,
+ *     created_at TIMESTAMPTZ DEFAULT now()
+ *   );
+ *   ALTER TABLE tajweed_lessons ENABLE ROW LEVEL SECURITY;
+ *   CREATE POLICY "Allow public read" ON tajweed_lessons FOR SELECT USING (true);
+ *   CREATE POLICY "Allow public all" ON tajweed_lessons FOR ALL USING (true);
+ */
+export async function fetchTajweedLessonsFromSupabase(): Promise<TajweedTopic[] | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('tajweed_lessons')
+      .select('*')
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      console.warn('Supabase fetchTajweedLessons notice (table may not exist yet):', error.message);
+      return null;
+    }
+
+    if (!data) return [];
+
+    return data.map((row: any) => ({
+      id: row.id,
+      title: row.title,
+      subtitle: row.subtitle || undefined,
+      htmlContent: row.html_content,
+      createdAt: row.created_at,
+    }));
+  } catch (err) {
+    console.warn('Error fetching tajweed lessons from Supabase:', err);
+    return null;
+  }
+}
+
+export async function upsertTajweedLessonInSupabase(lesson: TajweedTopic): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client.from('tajweed_lessons').upsert(
+      {
+        id: lesson.id,
+        title: lesson.title,
+        subtitle: lesson.subtitle || null,
+        html_content: lesson.htmlContent || '',
+        created_at: lesson.createdAt || new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      console.warn('Error upserting tajweed lesson in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Error upserting tajweed lesson in Supabase:', err);
+    return false;
+  }
+}
+
+export async function deleteTajweedLessonFromSupabase(lessonId: string): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client.from('tajweed_lessons').delete().eq('id', lessonId);
+    if (error) {
+      console.warn('Error deleting tajweed lesson in Supabase:', error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Error deleting tajweed lesson in Supabase:', err);
+    return false;
+  }
+}
+
+/**
+ * Update student trackOnTime setting in Supabase
+ */
+export async function updateStudentTrackOnTimeInSupabase(
+  studentId: string,
+  trackOnTime: boolean
+): Promise<boolean> {
+  const client = getSupabaseClient();
+  if (!client) return false;
+
+  try {
+    const { error } = await client
+      .from('students')
+      .update({
+        track_on_time: trackOnTime,
+        show_on_time: trackOnTime,
+      })
+      .eq('id', studentId);
+
+    if (error) {
+      if (error.message?.includes('show_on_time')) {
+        await client
+          .from('students')
+          .update({ track_on_time: trackOnTime })
+          .eq('id', studentId);
+      } else if (error.message?.includes('track_on_time')) {
+        await client
+          .from('students')
+          .update({ show_on_time: trackOnTime })
+          .eq('id', studentId);
+      } else {
+        console.warn('Supabase update track_on_time notice:', error.message);
+        return false;
+      }
+    }
+    return true;
+  } catch (err) {
+    console.warn('Error updating trackOnTime in Supabase:', err);
+    return false;
+  }
+}
+
+
+

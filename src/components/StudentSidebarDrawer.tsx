@@ -20,6 +20,7 @@ interface StudentSidebarDrawerProps {
   familyName?: string;
   familyId?: string;
   isTeacherMode: boolean;
+  canEdit?: boolean;
   onUpdateStudentTilawa: (studentId: string, surahNumber: number, ayahNumber: number) => void;
   onUpdateStudentAttendanceDays?: (studentId: string, days: number[]) => void;
   onOpenSurahProgress?: (student: Student) => void;
@@ -33,6 +34,7 @@ export const StudentSidebarDrawer: React.FC<StudentSidebarDrawerProps> = ({
   onClose,
   student,
   isTeacherMode,
+  canEdit,
   onOpenSurahProgress,
   onOpenPortal,
   onOpenStudentSettings,
@@ -273,8 +275,8 @@ export const StudentSidebarDrawer: React.FC<StudentSidebarDrawerProps> = ({
                       </div>
                     </button>
 
-                    {/* Row 3: Student settings (Teacher only) */}
-                    {isTeacherMode && (
+                    {/* Row 3: Student settings (Teacher or Parent with Edit Access only; hidden in view-only mode) */}
+                    {(isTeacherMode || Boolean(canEdit)) && (
                       <button
                         type="button"
                         onClick={() => {

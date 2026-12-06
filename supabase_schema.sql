@@ -179,3 +179,60 @@ ON CONFLICT (id) DO UPDATE SET
   arabic_name = EXCLUDED.arabic_name,
   color = EXCLUDED.color,
   attendance_days = EXCLUDED.attendance_days;
+
+-- ==============================================================================
+-- 10. Video Lessons & Student Video Quiz Score Migration
+-- ==============================================================================
+
+-- 10.1 Video Lessons Table
+CREATE TABLE IF NOT EXISTS public.video_lessons (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    category TEXT DEFAULT 'Islamic Stories',
+    notes TEXT,
+    shared_student_ids JSONB DEFAULT '[]'::jsonb,
+    watched_by_student_ids JSONB DEFAULT '[]'::jsonb,
+    quiz_scores JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+-- Ensure quiz_scores column exists in video_lessons
+ALTER TABLE IF EXISTS public.video_lessons ADD COLUMN IF NOT EXISTS quiz_scores JSONB DEFAULT '{}'::jsonb;
+
+-- 10.2 Relational Student Video Status migration (if a relational table is used)
+ALTER TABLE IF EXISTS public.student_video_status ADD COLUMN IF NOT EXISTS quiz_score SMALLINT;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'check_quiz_score_range'
+  ) THEN
+    IF EXISTS (
+      SELECT 1 FROM information_schema.tables WHERE table_name = 'student_video_status'
+    ) THEN
+      ALTER TABLE public.student_video_status
+      ADD CONSTRAINT check_quiz_score_range CHECK (quiz_score IS NULL OR (quiz_score >= 0 AND quiz_score <= 10));
+    END IF;
+  END IF;
+END $$;
+
+-- Enable RLS and Realtime for video_lessons
+ALTER TABLE public.video_lessons ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow public read on video_lessons" ON public.video_lessons;
+CREATE POLICY "Allow public read on video_lessons" ON public.video_lessons FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Allow public insert/update/delete on video_lessons" ON public.video_lessons;
+CREATE POLICY "Allow public insert/update/delete on video_lessons" ON public.video_lessons FOR ALL USING (true) WITH CHECK (true);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables 
+    WHERE pubname = 'supabase_realtime' AND tablename = 'video_lessons'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.video_lessons;
+  END IF;
+END $$;

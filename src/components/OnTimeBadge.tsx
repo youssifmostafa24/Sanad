@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown, Clock, X, Check } from 'lucide-react';
+import { X } from 'lucide-react';
 import { CustomSelectDropdown, DropdownOption } from './CustomSelectDropdown';
 
 interface OnTimeBadgeProps {
@@ -13,55 +13,30 @@ interface OnTimeBadgeProps {
 export function getOnTimeTheme(val: number | null | undefined) {
   if (val === null || val === undefined) {
     return {
-      badgeBg: 'bg-[#FBF6E8]',
-      badgeText: 'text-[#5B6478]',
-      badgeBorder: 'border-[#B8860B]/20',
-      chevron: 'text-[#5B6478]/70',
+      arcColor: '#94A3B8',
+      textColor: 'text-gray-400',
       label: 'غير محدد',
     };
   }
-  if (val >= 95) {
+  // Arc color by value: green for 90 and above, orange for 61 to 89, red for 60 and below
+  if (val >= 90) {
     return {
-      badgeBg: 'bg-[#16A34A]/25',
-      badgeText: 'text-[#15803D]',
-      badgeBorder: 'border-[#16A34A]/40',
-      chevron: 'text-[#15803D]/70',
+      arcColor: '#10B981', // green
+      textColor: 'text-emerald-700',
       label: 'حضور دقيق في الموعد',
     };
   }
-  if (val >= 85) {
+  if (val >= 61) {
     return {
-      badgeBg: 'bg-[#16A34A]/12',
-      badgeText: 'text-[#166534]',
-      badgeBorder: 'border-[#16A34A]/25',
-      chevron: 'text-[#166534]/70',
-      label: 'تأخير بسيط جداً',
-    };
-  }
-  if (val >= 75) {
-    return {
-      badgeBg: 'bg-[#FEF9C3]',
-      badgeText: 'text-[#854D0E]',
-      badgeBorder: 'border-[#FDE047]',
-      chevron: 'text-[#854D0E]/70',
+      arcColor: '#F59E0B', // orange
+      textColor: 'text-amber-600',
       label: 'تأخير متوسط',
     };
   }
-  if (val >= 65) {
-    return {
-      badgeBg: 'bg-[#FEE2E2]',
-      badgeText: 'text-[#991B1B]',
-      badgeBorder: 'border-[#FCA5A5]',
-      chevron: 'text-[#991B1B]/70',
-      label: 'تأخير ملحوظ',
-    };
-  }
   return {
-    badgeBg: 'bg-[#EF4444]/28',
-    badgeText: 'text-[#7F1D1D]',
-    badgeBorder: 'border-[#EF4444]/50',
-    chevron: 'text-[#7F1D1D]/70',
-    label: 'تأخير كبير',
+    arcColor: '#EF4444', // red
+    textColor: 'text-rose-600',
+    label: 'تأخير ملحوظ',
   };
 }
 
@@ -107,33 +82,40 @@ export const OnTimeBadge: React.FC<OnTimeBadgeProps> = ({
       value: 100,
       label: '100% (حضور في الموعد)',
       badgeContent: '100%',
-      badgeStyle: 'bg-[#16A34A]/25 text-[#15803D] border-[#16A34A]/40 font-sans',
+      badgeStyle: 'bg-emerald-50 text-emerald-700 border-emerald-300 font-sans',
     },
     {
       value: 90,
-      label: '90% (تأخير خفيف)',
+      label: '90% (تأخير خفيف جداً)',
       badgeContent: '90%',
-      badgeStyle: 'bg-[#16A34A]/12 text-[#166534] border-[#16A34A]/25 font-sans',
+      badgeStyle: 'bg-emerald-50 text-emerald-700 border-emerald-200 font-sans',
     },
     {
       value: 80,
       label: '80% (تأخير 5-10 دقائق)',
       badgeContent: '80%',
-      badgeStyle: 'bg-[#FEF9C3] text-[#854D0E] border-[#FDE047] font-sans',
+      badgeStyle: 'bg-amber-50 text-amber-700 border-amber-300 font-sans',
     },
     {
       value: 70,
-      label: '70% (تأخير ملحوظ)',
+      label: '70% (تأخير متوسط)',
       badgeContent: '70%',
-      badgeStyle: 'bg-[#FEE2E2] text-[#991B1B] border-[#FCA5A5] font-sans',
+      badgeStyle: 'bg-amber-50 text-amber-700 border-amber-300 font-sans',
     },
     {
       value: 60,
-      label: '60% (تأخير كبير)',
+      label: '60% (تأخير ملحوظ)',
       badgeContent: '60%',
-      badgeStyle: 'bg-[#EF4444]/28 text-[#7F1D1D] border-[#EF4444]/50 font-sans',
+      badgeStyle: 'bg-rose-50 text-rose-700 border-rose-300 font-sans',
     },
   ];
+
+  // Circle radius and circumference calculation
+  const radius = 13.5;
+  const circumference = 2 * Math.PI * radius; // ~84.82
+  const hasValue = value !== null && value !== undefined;
+  const clampedVal = hasValue ? Math.min(100, Math.max(0, value)) : 0;
+  const strokeDashoffset = circumference * (1 - clampedVal / 100);
 
   return (
     <div
@@ -155,43 +137,70 @@ export const OnTimeBadge: React.FC<OnTimeBadgeProps> = ({
           setIsDropdownOpen((prev) => !prev);
         }
       }}
-      className={`relative flex flex-col items-center justify-between rounded-2xl bg-white py-1.5 px-1 text-center transition-all duration-200 select-none shrink-0 w-[44px] sm:w-[48px] min-h-[44px] self-stretch ${
-        editable ? 'cursor-pointer hover:ring-2 hover:ring-[#B8860B]/40 active:scale-95' : 'cursor-pointer active:scale-95'
+      className={`relative flex flex-col items-center justify-center rounded-2xl bg-white p-1.5 text-center transition-all duration-200 select-none shrink-0 w-[50px] sm:w-[54px] shadow-2xs border border-gray-100 ${
+        editable
+          ? 'cursor-pointer hover:ring-2 hover:ring-[#B8860B]/40 active:scale-95'
+          : 'cursor-pointer active:scale-95'
       } ${className}`}
       title={
-        value !== null && value !== undefined
+        hasValue
           ? `تقييم الحضور في الموعد (On Time): ${value}% - ${theme.label}`
           : 'تقييم الحضور في الموعد (On Time): غير محدد'
       }
     >
-      {/* Top Header Label */}
-      <div className="flex flex-col items-center justify-center w-full leading-none">
-        <span className="text-[9px] sm:text-[9.5px] font-black tracking-tight uppercase leading-none block text-[#5B6478]">
-          ON
-        </span>
-        <span className="text-[8.5px] sm:text-[9px] font-black tracking-tight uppercase leading-none block mt-0.5 text-[#5B6478]">
-          TIME
-        </span>
-      </div>
+      {/* Label "On Time" above the ring */}
+      <span className="text-[9px] sm:text-[9.5px] font-bold text-[#5B6478] tracking-tight leading-none block mb-1">
+        On Time
+      </span>
 
-      {/* Inner Colored Pill for Score + % */}
-      <div
-        className={`w-full py-1 px-0.5 rounded-full border flex flex-col items-center justify-center shadow-2xs leading-none transition-all ${
-          theme.badgeBg
-        } ${theme.badgeText} ${theme.badgeBorder}`}
-      >
-        <div className="flex items-center justify-center gap-0.5 leading-none">
-          <span className="text-xs sm:text-[13px] font-black font-sans tracking-tight leading-none tabular-nums">
-            {value !== null && value !== undefined ? value : '—'}
+      {/* Circular Progress Ring */}
+      <div className="relative w-9 h-9 flex items-center justify-center">
+        <svg
+          className="w-full h-full -rotate-90 transform"
+          viewBox="0 0 36 36"
+          aria-hidden="true"
+        >
+          {/* Unfilled track: very light gray-green */}
+          <circle
+            cx="18"
+            cy="18"
+            r={radius}
+            fill="none"
+            stroke="#E6EDE8"
+            strokeWidth="3.2"
+          />
+
+          {/* Progress Arc */}
+          {hasValue && (
+            <circle
+              cx="18"
+              cy="18"
+              r={radius}
+              fill="none"
+              stroke={theme.arcColor}
+              strokeWidth="3.2"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={strokeDashoffset}
+              className="transition-all duration-300 ease-out"
+            />
+          )}
+        </svg>
+
+        {/* Center Percentage / Value */}
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <span
+            className={`font-sans font-bold leading-none tabular-nums ${
+              hasValue
+                ? clampedVal >= 100
+                  ? 'text-[10px] text-[#1F2A3D]'
+                  : 'text-[11px] text-[#1F2A3D]'
+                : 'text-xs text-gray-400'
+            }`}
+          >
+            {hasValue ? `${clampedVal}%` : '—'}
           </span>
         </div>
-
-        {/* Percentage Sign (%) under the number */}
-        {value !== null && value !== undefined && (
-          <span className="text-[8.5px] sm:text-[9px] font-black leading-none mt-0.5 font-sans">
-            %
-          </span>
-        )}
       </div>
 
       {/* Custom Dropdown for Teacher Mode */}
@@ -213,7 +222,7 @@ export const OnTimeBadge: React.FC<OnTimeBadgeProps> = ({
         />
       )}
 
-      {/* Tap Explanation Popover for Students (Priority 2.3) */}
+      {/* Tap Explanation Popover for Students */}
       {showInfo && !editable && (
         <div
           id={`${idPrefix}-info-popover`}
@@ -234,7 +243,7 @@ export const OnTimeBadge: React.FC<OnTimeBadgeProps> = ({
           <p className="text-[11px] text-[#5B6478] leading-relaxed">
             يقيس مدى التزام الطالب بالحضور في بداية وقت الحصة بدقة. النسبة الحالية:{' '}
             <strong className="text-[#0E5C56]">
-              {value !== null && value !== undefined ? `${value}% (${theme.label})` : 'لم تُسجل بعد'}
+              {hasValue ? `${value}% (${theme.label})` : 'لم تُسجل بعد'}
             </strong>
           </p>
         </div>

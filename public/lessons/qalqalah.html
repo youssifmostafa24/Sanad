@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Qalqalah – Tajweed Lesson | أحكام القلقلة</title>
+    <link href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #0F6E56;
+            --primary-light: #1D9E75;
+            --primary-dark: #085041;
+            --accent: #E0B84C;
+            --accent-light: #FAEEDA;
+            --accent-dark: #854F0B;
+            --bg-page: #F5EFE0;
+            --card-bg: #FFFFFF;
+            --border: #E4DCC8;
+            --text-main: #1F2A27;
+            --text-muted: #5E6B66;
+            --radius-lg: 20px;
+            --radius-md: 14px;
+            --radius-sm: 8px;
+            --shadow-sm: 0 2px 8px rgba(15, 110, 86, 0.05);
+            --shadow-md: 0 8px 24px rgba(15, 110, 86, 0.08);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: 'Tajawal', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-page);
+            color: var(--text-main);
+            line-height: 1.7;
+            padding: 16px;
+            padding-bottom: 50px;
+        }
+
+        .container {
+            max-width: 760px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        /* HEADER HERO */
+        .hero {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: #FFFFFF;
+            padding: 28px 22px;
+            border-radius: var(--radius-lg);
+            box-shadow: var(--shadow-md);
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .hero::before {
+            content: 'قُطْبُ جَدٍّ';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-family: 'Amiri', serif;
+            font-size: 8rem;
+            color: rgba(255, 255, 255, 0.05);
+            pointer-events: none;
+            white-space: nowrap;
+            user-select: none;
+        }
+
+        .hero-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(8px);
+            padding: 4px 14px;
+            border-radius: 20px;
+            font-size: 13px;
+            font-weight: 500;
+            margin-bottom: 12px;
+            color: var(--accent-light);
+            border: 1px solid rgba(224, 184, 76, 0.3);
+        }
+
+        .hero h1 {
+            font-size: 28px;
+            font-weight: 800;
+            margin-bottom: 8px;
+            line-height: 1.3;
+        }
+
+        .hero p {
+            font-size: 15px;
+            color: rgba(255, 255, 255, 0.9);
+            max-width: 520px;
+            margin: 0 auto;
+        }
+
+        /* SECTION CARD */
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 22px;
+            box-shadow: var(--shadow-sm);
+        }
+
+        .card-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 18px;
+            font-weight: 700;
+            color: var(--primary);
+            margin-bottom: 14px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .card-title-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            background: var(--accent-light);
+            color: var(--accent-dark);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+            font-weight: bold;
+        }
+
+        /* DEFINITION BOX */
+        .def-box {
+            background: #FDFBF7;
+            border-right: 4px solid var(--primary);
+            padding: 14px 18px;
+            border-radius: 0 var(--radius-md) var(--radius-md) 0;
+            margin-bottom: 16px;
+            font-size: 15px;
+        }
+
+        .def-box strong {
+            color: var(--primary);
+        }
+
+        /* LETTERS SECTION */
+        .letters-container {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 10px;
+            margin: 16px 0;
+        }
+
+        .letter-pill {
+            background: linear-gradient(to bottom, #FAFCFA, #EEF5F2);
+            border: 2px solid #D5E7DF;
+            border-radius: var(--radius-md);
+            padding: 12px 6px;
+            text-align: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+            transition: transform 0.2s, border-color 0.2s;
+            cursor: pointer;
+        }
+
+        .letter-pill:hover {
+            transform: translateY(-2px);
+            border-color: var(--primary);
+        }
+
+        .letter-arabic {
+            font-family: 'Amiri', serif;
+            font-size: 32px;
+            font-weight: 700;
+            color: var(--primary);
+            line-height: 1.2;
+            display: block;
+        }
+
+        .letter-name {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-muted);
+            margin-top: 4px;
+            display: block;
+        }
+
+        .mnemonic-banner {
+            background: var(--accent-light);
+            border: 1px dashed var(--accent);
+            border-radius: var(--radius-md);
+            padding: 14px;
+            text-align: center;
+            color: var(--accent-dark);
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        .mnemonic-banner span {
+            font-family: 'Amiri', serif;
+            font-size: 22px;
+            font-weight: 700;
+            display: inline-block;
+            margin: 0 6px;
+            color: #552F03;
+        }
+
+        /* ANIMATED DEMO / THE BOUNCING EFFECT */
+        .demo-area {
+            background: #F8FAF9;
+            border: 1px solid #D8E6E0;
+            border-radius: var(--radius-md);
+            padding: 18px;
+            margin: 18px 0;
+            text-align: center;
+        }
+
+        .demo-area h4 {
+            font-size: 14px;
+            color: var(--primary);
+            margin-bottom: 12px;
+        }
+
+        .bounce-box {
+            position: relative;
+            height: 90px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #FFFFFF;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border);
+            overflow: hidden;
+        }
+
+        .bounce-ball {
+            width: 44px;
+            height: 44px;
+            background: radial-gradient(circle at 30% 30%, #20BF8B, var(--primary));
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            font-size: 20px;
+            font-family: 'Amiri', serif;
+            box-shadow: 0 4px 12px rgba(15, 110, 86, 0.35);
+            animation: bounceEcho 1.6s infinite ease-in-out;
+        }
+
+        @keyframes bounceEcho {
+            0%, 100% {
+                transform: translateY(18px) scale(1, 0.85);
+            }
+            35% {
+                transform: translateY(-22px) scale(0.9, 1.1);
+            }
+            70% {
+                transform: translateY(18px) scale(1.05, 0.9);
+            }
+        }
+
+        .bounce-caption {
+            font-size: 13px;
+            color: var(--text-muted);
+            margin-top: 10px;
+        }
+
+        /* LEVELS OF QALQALAH */
+        .levels-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            margin-top: 10px;
+        }
+
+        .level-card {
+            background: #FAF8F2;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            padding: 14px 16px;
+            display: flex;
+            align-items: flex-start;
+            gap: 14px;
+            transition: all 0.2s ease;
+        }
+
+        .level-card:hover {
+            background: #FFFFFF;
+            border-color: var(--primary);
+            box-shadow: var(--shadow-sm);
+        }
+
+        .level-badge {
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 15px;
+            shrink: 0;
+        }
+
+        .level-1 .level-badge {
+            background: #FEE8E8;
+            color: #C5221F;
+            border: 1px solid #F5C6C6;
+        }
+        .level-2 .level-badge {
+            background: var(--accent-light);
+            color: var(--accent-dark);
+            border: 1px solid #EED7A1;
+        }
+        .level-3 .level-badge {
+            background: #E8F5EE;
+            color: var(--primary-dark);
+            border: 1px solid #BFE4D3;
+        }
+
+        .level-details {
+            flex: 1;
+        }
+
+        .level-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+
+        .level-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .level-strength {
+            font-size: 12px;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-weight: 600;
+        }
+        .strength-strongest { background: #FCE8E6; color: #A51D24; }
+        .strength-medium { background: #FEF3D6; color: #854F0B; }
+        .strength-light { background: #E1F3EA; color: #0F6E56; }
+
+        .level-desc {
+            font-size: 13.5px;
+            color: var(--text-muted);
+            margin-bottom: 8px;
+        }
+
+        .level-example {
+            background: #FFFFFF;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 6px 12px;
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .quran-text {
+            font-family: 'Amiri', serif;
+            font-size: 19px;
+            font-weight: 700;
+            color: var(--primary-dark);
+        }
+
+        .example-target {
+            color: #C5221F;
+            text-decoration: underline;
+            text-underline-offset: 4px;
+        }
+
+        /* INTERACTIVE PRACTICE / CARDS */
+        .interactive-card {
+            background: #FDFCF9;
+            border: 1.5px dashed #D5CEBA;
+            border-radius: var(--radius-md);
+            padding: 16px;
+            text-align: center;
+            margin-top: 14px;
+        }
+
+        .quiz-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--primary);
+            margin-bottom: 8px;
+        }
+
+        .quiz-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        .quiz-item {
+            background: #FFFFFF;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            padding: 10px;
+            cursor: pointer;
+            transition: all 0.2s;
+            user-select: none;
+        }
+
+        .quiz-item:hover {
+            border-color: var(--primary);
+        }
+
+        .quiz-item.revealed {
+            background: #F0F8F5;
+            border-color: var(--primary);
+        }
+
+        .quiz-quran {
+            font-family: 'Amiri', serif;
+            font-size: 20px;
+            font-weight: 700;
+            color: var(--text-main);
+            display: block;
+            margin-bottom: 4px;
+        }
+
+        .quiz-answer {
+            font-size: 12px;
+            color: var(--primary);
+            font-weight: 600;
+            display: none;
+        }
+
+        .quiz-item.revealed .quiz-answer {
+            display: block;
+        }
+
+        .quiz-hint {
+            font-size: 11px;
+            color: var(--text-muted);
+            display: block;
+        }
+
+        .quiz-item.revealed .quiz-hint {
+            display: none;
+        }
+
+        /* FOOTER SUMMARY */
+        .summary-card {
+            background: linear-gradient(135deg, #FAF7ED 0%, #F3ECDA 100%);
+            border: 1px solid #E2D3B3;
+            border-radius: var(--radius-lg);
+            padding: 18px 22px;
+        }
+
+        .summary-card h3 {
+            font-size: 16px;
+            color: var(--accent-dark);
+            margin-bottom: 8px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .summary-list {
+            padding-right: 20px;
+            font-size: 13.5px;
+            color: #383021;
+        }
+
+        .summary-list li {
+            margin-bottom: 6px;
+        }
+
+        @media (max-width: 480px) {
+            body { padding: 12px; }
+            .hero { padding: 22px 16px; }
+            .hero h1 { font-size: 24px; }
+            .letters-container { gap: 6px; }
+            .letter-arabic { font-size: 26px; }
+            .letter-pill { padding: 8px 4px; }
+            .level-card { flex-direction: column; gap: 8px; }
+            .level-badge { align-self: flex-start; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+
+        <!-- HERO HEADER -->
+        <header class="hero">
+            <div class="hero-badge">
+                <span>✦</span>
+                <span>Tajweed Lesson · درس تجويد تفاعلي</span>
+            </div>
+            <h1>Qalqalah - القلقلة</h1>
+            <p>الاضطراب والاهتزاز الصوتي عند النطق بالحرف الساكن ليظهر بوضوح ونبرة قوية</p>
+        </header>
+
+        <!-- 1. DEFINITION -->
+        <section class="card">
+            <div class="card-title">
+                <div class="card-title-icon">١</div>
+                <span>ما هي القلقلة؟ (Definition)</span>
+            </div>
+
+            <div class="def-box">
+                <strong>لغةً (Linguistically):</strong> الحركة والاضطراب (Shaking or disturbance).<br>
+                <strong>اصطلاحاً (In Tajweed):</strong> اضطراب المخرج عند النطق بالحرف الساكن حتى يُسمع له نبرة قوية (An echo or bounce sound produced when pronouncing the letter with Sukoon).
+            </div>
+
+            <!-- BOUNCING VISUAL ANALOGY -->
+            <div class="demo-area">
+                <h4>التشبيه البصري: ارتداد الكرة كارتداد الصوت</h4>
+                <div class="bounce-box">
+                    <div class="bounce-ball">قْ</div>
+                </div>
+                <div class="bounce-caption">
+                    تماماً كالكرة المطاطية التي تلمس الأرض ثم ترتد، ينغلق مخرج حرف القلقلة ثم ينفك بمرونة مولداً نبرة الاهتزاز.
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. THE 5 LETTERS -->
+        <section class="card">
+            <div class="card-title">
+                <div class="card-title-icon">٢</div>
+                <span>حروف القلقلة (The 5 Letters)</span>
+            </div>
+
+            <p style="font-size: 14.5px; color: var(--text-muted); margin-bottom: 10px;">
+                حروف القلقلة خمسة أحرف مجموعة في هذه الجملة الشهيرة:
+            </p>
+
+            <div class="mnemonic-banner">
+                مجموعة في عبارة: <span>« قُطْبُ جَدٍّ »</span> (Qutb Jad)
+            </div>
+
+            <div class="letters-container">
+                <div class="letter-pill">
+                    <span class="letter-arabic">ق</span>
+                    <span class="letter-name">Qaf (ق)</span>
+                </div>
+                <div class="letter-pill">
+                    <span class="letter-arabic">ط</span>
+                    <span class="letter-name">Taa (ط)</span>
+                </div>
+                <div class="letter-pill">
+                    <span class="letter-arabic">ب</span>
+                    <span class="letter-name">Baa (ب)</span>
+                </div>
+                <div class="letter-pill">
+                    <span class="letter-arabic">ج</span>
+                    <span class="letter-name">Jeem (ج)</span>
+                </div>
+                <div class="letter-pill">
+                    <span class="letter-arabic">د</span>
+                    <span class="letter-name">Daal (د)</span>
+                </div>
+            </div>
+
+            <div class="def-box" style="margin-top: 14px; margin-bottom: 0;">
+                <strong>شرط القلقلة:</strong> أن يكون حرف القلقلة <strong>ساكناً</strong>، سواء كان سكونه أصلياً (وسط الكلمة) أو سكوناً عارضاً بسبب الوقف على آخر الكلمة.
+            </div>
+        </section>
+
+        <!-- 3. MARATIB (LEVELS OF QALQALAH) -->
+        <section class="card">
+            <div class="card-title">
+                <div class="card-title-icon">٣</div>
+                <span>مراتب القلقلة (Levels of Strength)</span>
+            </div>
+
+            <p style="font-size: 14px; color: var(--text-muted); margin-bottom: 12px;">
+                تتفاوت قوة القلقلة بحسب موقع الحرف وتشديده:
+            </p>
+
+            <div class="levels-grid">
+                <!-- LEVEL 1: AKBAR / KUBRA MUSHADDAD -->
+                <div class="level-card level-1">
+                    <div class="level-badge">١</div>
+                    <div class="level-details">
+                        <div class="level-header">
+                            <span class="level-title">قلقلة أكبر / كبرى مشددة (Major - Doubled)</span>
+                            <span class="level-strength strength-strongest">الأقوى</span>
+                        </div>
+                        <p class="level-desc">
+                            عند الوقف على حرف مشدد متطرف في آخر الكلمة.
+                        </p>
+                        <div class="level-example">
+                            <span>مثال:</span>
+                            <span class="quran-text">﴿ وَتَـ<span class="example-target">بَّ</span> ﴾</span>
+                            <span style="font-size: 12px; color: var(--text-muted);">(سورة المسد)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LEVEL 2: KUBRA / WUSTA -->
+                <div class="level-card level-2">
+                    <div class="level-badge">٢</div>
+                    <div class="level-details">
+                        <div class="level-header">
+                            <span class="level-title">قلقلة كبرى / وسطى (Major - Single)</span>
+                            <span class="level-strength strength-medium">متوسطة</span>
+                        </div>
+                        <p class="level-desc">
+                            عند الوقف على حرف قلقلة ساكن غير مشدد في آخر الكلمة.
+                        </p>
+                        <div class="level-example">
+                            <span>مثال:</span>
+                            <span class="quran-text">﴿ قُلْ أَعُوذُ بِرَبِّ الْفَـ<span class="example-target">لَقِ</span> ﴾</span>
+                            <span style="font-size: 12px; color: var(--text-muted);">(عند الوقف: الفَلَقْ)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LEVEL 3: SUGHRA -->
+                <div class="level-card level-3">
+                    <div class="level-badge">٣</div>
+                    <div class="level-details">
+                        <div class="level-header">
+                            <span class="level-title">قلقلة صغرى (Minor)</span>
+                            <span class="level-strength strength-light">خفيفة</span>
+                        </div>
+                        <p class="level-desc">
+                            إذا كان حرف القلقلة ساكناً في وسط الكلمة أو في وسط الكلام موصولاً.
+                        </p>
+                        <div class="level-example">
+                            <span>مثال:</span>
+                            <span class="quran-text">﴿ يَـ<span class="example-target">قْ</span>ـطَعُونَ ﴾ ، ﴿ يَـ<span class="example-target">جْ</span>ـعَلْ ﴾</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. INTERACTIVE PRACTICE -->
+        <section class="card">
+            <div class="card-title">
+                <div class="card-title-icon">٤</div>
+                <span>تدريب تفاعلي · اختبر فهمك (Flashcards)</span>
+            </div>
+
+            <p style="font-size: 14px; color: var(--text-muted);">
+                اضغط على كل بطاقة لمعرفة نوع ومرتبة القلقلة:
+            </p>
+
+            <div class="quiz-grid">
+                <div class="quiz-item" onclick="this.classList.toggle('revealed')">
+                    <span class="quiz-quran">﴿ الفَلَقْ ﴾</span>
+                    <span class="quiz-hint">اضغط لإظهار المرتبة</span>
+                    <span class="quiz-answer">كبرى (وقف على مخفف)</span>
+                </div>
+
+                <div class="quiz-item" onclick="this.classList.toggle('revealed')">
+                    <span class="quiz-quran">﴿ يَقْطَعُونَ ﴾</span>
+                    <span class="quiz-hint">اضغط لإظهار المرتبة</span>
+                    <span class="quiz-answer">صغرى (وسط الكلمة)</span>
+                </div>
+
+                <div class="quiz-item" onclick="this.classList.toggle('revealed')">
+                    <span class="quiz-quran">﴿ وتَبَّ ﴾</span>
+                    <span class="quiz-hint">اضغط لإظهار المرتبة</span>
+                    <span class="quiz-answer">أكبر (وقف على مشدد)</span>
+                </div>
+
+                <div class="quiz-item" onclick="this.classList.toggle('revealed')">
+                    <span class="quiz-quran">﴿ أَبَابِيلَ ﴾</span>
+                    <span class="quiz-hint">اضغط لإظهار المرتبة</span>
+                    <span class="quiz-answer">لا توجد قلقلة (الباء متحركة)</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- 5. COMMON MISTAKES & SUMMARY -->
+        <section class="summary-card">
+            <h3>
+                <span>💡</span>
+                <span>تنبيهات وأخطاء شائعة يجب تجنبها:</span>
+            </h3>
+            <ul class="summary-list">
+                <li><strong>خلط القلقلة بحركة:</strong> احذر من إمالة صوت القلقلة إلى الفتح أو الكسر أو الضم، بل هو نبرة سكون مرنة.</li>
+                <li><strong>همز الحرف:</strong> تجنب ختم صوت القلقلة بهمزة ساكتة مثل (أحدء).</li>
+                <li><strong>مط الصوت أو زيادة زمنه:</strong> القلقلة نبرة سريعة لا مد فيها.</li>
+            </ul>
+        </section>
+
+    </div>
+
+</body>
+</html>

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, Layers, Trash2 } from 'lucide-react';
+import { Calendar, Layers, Trash2, BookOpen, X } from 'lucide-react';
 import { Entry, GradeValue, SurahMemorizationStatus } from '../types';
 import { getWeekdayShort, getDayOfMonth } from '../utils/dateUtils';
 import { GradeBadge } from './GradeBadge';
@@ -11,6 +11,8 @@ import {
   parseQuranHomework,
   parseHomeworkDisplay,
   getSurahFromHomework,
+  QuranSurah,
+  toArabicIndicDigits,
 } from '../data/quranSurahs';
 
 interface HomeworkRowProps {
@@ -21,11 +23,14 @@ interface HomeworkRowProps {
   selectedMonthPrefix?: string;
   studentSurahRatings?: Record<number, SurahMemorizationStatus>;
   showOnTime?: boolean;
+  showFocusScore?: boolean;
+  focusScore?: number;
   isHighlighted?: boolean;
   onUpdateEntry: (updated: Entry) => void;
   onDeleteEntry: (entryId: string, entryDate?: string) => void;
   onDuplicateEntry?: (entry: Entry) => void;
   onUpdateSurahStatus?: (surahNumber: number, status: SurahMemorizationStatus) => void;
+  onOpenSurahInMushaf?: (surahNumber: number) => void;
 }
 
 export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
@@ -36,10 +41,13 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
   selectedMonthPrefix,
   studentSurahRatings,
   showOnTime = false,
+  showFocusScore = false,
+  focusScore = 95,
   isHighlighted = false,
   onUpdateEntry,
   onDeleteEntry,
   onUpdateSurahStatus,
+  onOpenSurahInMushaf,
 }) => {
   const weekday = getWeekdayShort(entry.date);
   const dayOfMonth = getDayOfMonth(entry.date);
@@ -47,6 +55,7 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
   const cardBorder = 'bg-white';
 
   const [pickerTarget, setPickerTarget] = useState<'hifz' | 'murajaa' | 'third' | 'fourth' | null>(null);
+  const [selectedSurahInfo, setSelectedSurahInfo] = useState<QuranSurah | null>(null);
   const dateInputRef = useRef<HTMLInputElement>(null);
 
   // Day Actions Dropdown (anchored to whole date card)
@@ -56,12 +65,10 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
   const actionsDropdownRef = useRef<HTMLDivElement>(null);
   const [actionsCoords, setActionsCoords] = useState<{ top: number; left: number } | null>(null);
 
-  // Determine current active count of homeworks (1, 2, 3, or 4)
+  // Determine current active count of homeworks (up to 3 items)
   const activeCount: number =
-    entry.homeworkCount && entry.homeworkCount >= 1 && entry.homeworkCount <= 4
+    entry.homeworkCount && entry.homeworkCount >= 1 && entry.homeworkCount <= 3
       ? entry.homeworkCount
-      : (entry.fourthText !== undefined || entry.fourthGrade !== undefined)
-      ? 4
       : (entry.thirdText !== undefined || entry.thirdGrade !== undefined)
       ? 3
       : 2;
@@ -175,20 +182,28 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
   };
 
   const handleSetHomeworkCount = (newCount: number) => {
-    const updated: Entry = { ...entry, homeworkCount: newCount };
-    if (newCount >= 2 && updated.murajaaText === undefined) {
+    const validCount = Math.min(3, Math.max(1, newCount));
+    const updated: Entry = { ...entry, homeworkCount: validCount };
+    if (validCount >= 2 && updated.murajaaText === undefined) {
       updated.murajaaText = '';
       updated.murajaaGrade = null;
     }
-    if (newCount >= 3 && updated.thirdText === undefined) {
+    if (validCount >= 3 && updated.thirdText === undefined) {
       updated.thirdText = '';
       updated.thirdGrade = null;
     }
-    if (newCount >= 4 && updated.fourthText === undefined) {
-      updated.fourthText = '';
-      updated.fourthGrade = null;
-    }
     onUpdateEntry(updated);
+  };
+
+  const isThirdDone = entry.thirdGrade === 100 || entry.thirdGrade === 1;
+
+  const handleToggleThirdDone = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!isTeacherMode) return;
+    onUpdateEntry({
+      ...entry,
+      thirdGrade: isThirdDone ? null : 100,
+    });
   };
 
   const handleExecuteDelete = (e: React.MouseEvent) => {
@@ -374,7 +389,7 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
             />
           </div>
 
-          {/* 2. Homework Tasks Count (1 - 2 - 3 - 4) */}
+          {/* 2. Homework Tasks Count (1 - 2 - 3) */}
           <div className="py-2 border-t border-gray-100">
             <div className="flex items-center justify-between px-1 mb-1.5">
               <span className="text-[11px] font-bold text-gray-600 flex items-center gap-1.5">
@@ -386,9 +401,9 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
               </span>
             </div>
 
-            {/* Segmented Buttons 1 - 2 - 3 - 4 */}
-            <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl">
-              {[1, 2, 3, 4].map((num) => {
+            {/* Segmented Buttons 1 - 2 - 3 */}
+            <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+              {[1, 2, 3].map((num) => {
                 const isSelected = activeCount === num;
                 return (
                   <button
@@ -505,9 +520,15 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
                 <div className="leading-tight flex items-center gap-2 whitespace-nowrap truncate min-w-0">
                   {parsedHifz ? (
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[#1F2A3D] font-sans font-bold text-base sm:text-lg truncate leading-tight" dir="rtl">
+                      <button
+                        type="button"
+                        onClick={() => hifzSurah && setSelectedSurahInfo(hifzSurah)}
+                        className="text-[#1F2A3D] hover:text-[#0E5C56] font-sans font-bold text-base sm:text-lg truncate leading-tight transition-colors cursor-pointer text-right"
+                        dir="rtl"
+                        title="معلومات السورة في المصحف"
+                      >
                         {parsedHifz.surahName}
-                      </span>
+                      </button>
                       <span
                         className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
                           parsedHifz.isFullSurah || parsedHifz.ayahRange === 'كاملة'
@@ -590,9 +611,15 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
                     <div className="leading-tight flex items-center gap-2 whitespace-nowrap truncate min-w-0">
                       {parsedMurajaa ? (
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[#1F2A3D] font-sans font-bold text-base sm:text-lg truncate leading-tight" dir="rtl">
+                          <button
+                            type="button"
+                            onClick={() => murajaaSurah && setSelectedSurahInfo(murajaaSurah)}
+                            className="text-[#1F2A3D] hover:text-[#0E5C56] font-sans font-bold text-base sm:text-lg truncate leading-tight transition-colors cursor-pointer text-right"
+                            dir="rtl"
+                            title="معلومات السورة في المصحف"
+                          >
                             {parsedMurajaa.surahName}
-                          </span>
+                          </button>
                           <span
                             className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
                               parsedMurajaa.isFullSurah || parsedMurajaa.ayahRange === 'كاملة'
@@ -629,7 +656,7 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
             </>
           )}
 
-        {/* Portion 3: Third Homework Item (Shown if activeCount >= 3) */}
+        {/* Portion 3: Third Homework Item - "Read at home" (Shown if activeCount >= 3) */}
         {activeCount >= 3 && (
           <>
             <div
@@ -677,9 +704,15 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
                     <div className="leading-tight flex items-center gap-2 whitespace-nowrap truncate min-w-0">
                       {parsedThird ? (
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[#1F2A3D] font-sans font-bold text-base sm:text-lg truncate leading-tight" dir="rtl">
+                          <button
+                            type="button"
+                            onClick={() => thirdSurah && setSelectedSurahInfo(thirdSurah)}
+                            className="text-[#1F2A3D] hover:text-[#0E5C56] font-sans font-bold text-base sm:text-lg truncate leading-tight transition-colors cursor-pointer text-right"
+                            dir="rtl"
+                            title="معلومات السورة في المصحف"
+                          >
                             {parsedThird.surahName}
-                          </span>
+                          </button>
                           <span
                             className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
                               parsedThird.isFullSurah || parsedThird.ayahRange === 'كاملة'
@@ -702,16 +735,30 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
                   </div>
                 )}
 
-                {entry.thirdGrade !== null && entry.thirdGrade !== undefined && (
-                  <div className="shrink-0 flex items-center justify-end">
-                    <GradeBadge
-                      grade={entry.thirdGrade ?? null}
-                      editable={isTeacherMode}
-                      onChange={handleThirdGradeChange}
-                      idPrefix={`third-${entry.id}`}
-                    />
-                  </div>
-                )}
+                {/* Third slot type is "Read at home": no grade selector. Shows gray pill with "Done" or "—". Tapping toggles between "—" and "Done" by editor */}
+                <div className="shrink-0 flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={isTeacherMode ? handleToggleThirdDone : undefined}
+                    disabled={!isTeacherMode}
+                    className={`h-7 px-3 rounded-full text-xs font-bold font-sans transition-all flex items-center justify-center ${
+                      isThirdDone
+                        ? 'bg-[#E5E7EB] text-[#374151] shadow-2xs'
+                        : 'border border-dashed border-gray-300 text-gray-400'
+                    } ${isTeacherMode ? 'cursor-pointer hover:opacity-85 active:scale-95' : 'cursor-default'}`}
+                    title={
+                      isTeacherMode
+                        ? isThirdDone
+                          ? 'اضغط لتغيير الحالة إلى (—)'
+                          : 'اضغط للتعليم كمنجز (Done)'
+                        : isThirdDone
+                        ? 'تمت القراءة (Done)'
+                        : 'لم تكتمل القراءة بعد (—)'
+                    }
+                  >
+                    {isThirdDone ? 'Done' : '—'}
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -813,9 +860,16 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
               : pickerTarget === 'murajaa'
               ? 'Review'
               : pickerTarget === 'third'
-              ? '3rd Task'
+              ? 'Read at home (قراءة منزلية)'
               : '4th Task'
           }
+          currentTaskType={pickerTarget === 'third' ? 'third' : pickerTarget === 'murajaa' ? 'murajaa' : 'hifz'}
+          onSelectTaskType={(newType) => {
+            if (newType === 'third') {
+              handleSetHomeworkCount(Math.max(activeCount, 3));
+            }
+            setPickerTarget(newType);
+          }}
           initialText={
             pickerTarget === 'hifz'
               ? entry.hifzText
@@ -859,6 +913,99 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
           onChange={(newScore) => onUpdateEntry({ ...entry, onTimeScore: newScore })}
           idPrefix={`ontime-${entry.id}`}
         />
+      )}
+
+      {/* Session Focus Rate Badge (Future Feature) */}
+      {showFocusScore && (
+        <div
+          className="shrink-0 h-10 px-3 rounded-xl border border-[#0E5C56]/30 bg-[#0E5C56]/10 text-[#0E5C56] text-xs font-bold flex items-center gap-1.5 shadow-2xs select-none"
+          title="نسبة التركيز في الحصة (Session Focus Rate)"
+        >
+          <span className="text-sm">🎯</span>
+          <span>{entry.focusScore ?? focusScore ?? 95}%</span>
+          <span className="text-[10px] text-[#0E5C56]/80 font-normal">تركيز</span>
+        </div>
+      )}
+
+      {/* Student View Surah Information Popover (Item 7) */}
+      {selectedSurahInfo && createPortal(
+        <div
+          id="student-surah-info-portal"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-2xs animate-in fade-in duration-150 select-none"
+          onClick={() => setSelectedSurahInfo(null)}
+          dir="rtl"
+        >
+          <div
+            id="student-surah-info-card"
+            className="w-full max-w-[320px] bg-[#FAF6EE] text-[#1F2A3D] rounded-2xl p-4 shadow-2xl border border-[#B8860B]/40 space-y-3 font-sans animate-in zoom-in-95 duration-150 text-right"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Popover Header */}
+            <div className="flex items-center justify-between border-b border-[#B8860B]/20 pb-2">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-[#0E5C56]" />
+                <h3 className="font-bold text-base text-[#0E5C56]">
+                  سورة {selectedSurahInfo.arabicName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSurahInfo(null)}
+                className="p-1 rounded-full text-gray-400 hover:text-gray-600 hover:bg-black/5 cursor-pointer"
+                aria-label="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Verified Details */}
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-[#B8860B]/20 shadow-2xs">
+                <span className="text-[#5B6478] font-semibold">رقم السورة في المصحف:</span>
+                <span className="font-bold text-[#1F2A3D] text-sm font-sans tabular-nums">
+                  {toArabicIndicDigits(selectedSurahInfo.number)} / {selectedSurahInfo.number}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-[#B8860B]/20 shadow-2xs">
+                <span className="text-[#5B6478] font-semibold">بداية السورة في المصحف:</span>
+                <span className="font-bold text-[#0E5C56] text-sm font-sans tabular-nums">
+                  صفحة {toArabicIndicDigits(selectedSurahInfo.startPage)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-[#B8860B]/20 shadow-2xs">
+                <span className="text-[#5B6478] font-semibold">الجزء:</span>
+                <span className="font-bold text-[#8C6700] text-sm font-sans tabular-nums">
+                  الجزء {toArabicIndicDigits(selectedSurahInfo.juz)}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-[#B8860B]/20 shadow-2xs">
+                <span className="text-[#5B6478] font-semibold">عدد الآيات:</span>
+                <span className="font-bold text-[#1F2A3D] text-sm font-sans tabular-nums">
+                  {toArabicIndicDigits(selectedSurahInfo.ayahCount)} آية
+                </span>
+              </div>
+            </div>
+
+            {/* Action Button: Open in Mushaf / Reading */}
+            {onOpenSurahInMushaf && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenSurahInMushaf(selectedSurahInfo.number);
+                  setSelectedSurahInfo(null);
+                }}
+                className="w-full mt-2 py-2.5 px-3 rounded-xl bg-[#0E5C56] hover:bg-[#0A4540] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-2xs active:scale-95 transition-all"
+              >
+                <BookOpen className="w-4 h-4 text-white" />
+                <span>فتح في المصحف (قراءة)</span>
+              </button>
+            )}
+          </div>
+        </div>,
+        document.body
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  ArrowLeft,
   X,
   Camera,
   Upload,
@@ -13,10 +14,19 @@ import {
   Link2,
   AlertTriangle,
   RotateCw,
-  Lock,
+  Clock,
+  Target,
+  Sparkles,
+  BookOpen,
+  BarChart2,
+  Play,
+  Home,
+  CheckCircle2,
+  GraduationCap,
 } from 'lucide-react';
-import { Student } from '../types';
+import { Student, StudentTopNavTab, LearnSection } from '../types';
 import { WEEK_DAYS, getAttendanceDaysSummary } from './StudentAttendanceModal';
+import { OnTimeBadge } from './OnTimeBadge';
 
 interface StudentSettingsModalProps {
   isOpen: boolean;
@@ -24,10 +34,78 @@ interface StudentSettingsModalProps {
   student: Student | null;
   familyName?: string;
   familyId?: string;
+  isTeacherMode?: boolean;
   onUpdateStudentPhoto?: (studentId: string, photoUrl: string | undefined, position?: string, zoom?: number) => void;
   onUpdateStudentAttendanceDays: (studentId: string, days: number[]) => void;
   onUpdateStudentShareToken?: (studentId: string, newToken: string) => void;
+  onUpdateStudentPreferences?: (
+    studentId: string,
+    preferences: {
+      trackOnTime?: boolean;
+      showOnTime?: boolean;
+      showFocusScore?: boolean;
+      focusScore?: number;
+      visibleTabs?: StudentTopNavTab[];
+      visibleLearnSections?: LearnSection[];
+    }
+  ) => void;
 }
+
+interface NavTabItemConfig {
+  id: StudentTopNavTab;
+  title: string;
+  arabicTitle: string;
+  description: string;
+  icon: React.FC<{ className?: string }>;
+}
+
+const ALL_NAV_TABS: NavTabItemConfig[] = [
+  {
+    id: 'homework',
+    title: 'Homework',
+    arabicTitle: 'الواجب اليومي',
+    description: 'Daily memorization, review, and extra tasks logging',
+    icon: Home,
+  },
+  {
+    id: 'reading',
+    title: 'Reading',
+    arabicTitle: 'القراءة والتلاوة',
+    description: 'Current Tilawa Surah, Ayah tracker & Mushaf reading',
+    icon: BookOpen,
+  },
+  {
+    id: 'progress',
+    title: 'Progress',
+    arabicTitle: 'التقدم والنجوم',
+    description: 'Weekly star ratings, evaluations, and progress charts',
+    icon: BarChart2,
+  },
+  {
+    id: 'videos',
+    title: 'Learn',
+    arabicTitle: 'التعلم والدروس',
+    description: 'Educational video library and Tajweed rules tracking',
+    icon: GraduationCap,
+  },
+  {
+    id: 'notes',
+    title: 'Notes',
+    arabicTitle: 'الملاحظات ونقاط التركيز',
+    description: 'Teacher guidance notes, focus points, and advice',
+    icon: Target,
+  },
+];
+
+const DAY_ARABIC: Record<number, string> = {
+  6: 'السبت',
+  0: 'الأحد',
+  1: 'الاثنين',
+  2: 'الثلاثاء',
+  3: 'الأربعاء',
+  4: 'الخميس',
+  5: 'الجمعة',
+};
 
 export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
   isOpen,
@@ -35,9 +113,11 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
   student,
   familyName = 'Family',
   familyId,
+  isTeacherMode = true,
   onUpdateStudentPhoto,
   onUpdateStudentAttendanceDays,
   onUpdateStudentShareToken,
+  onUpdateStudentPreferences,
 }) => {
   if (!student) return null;
 
@@ -66,6 +146,28 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
   const [posY, setPosY] = useState<number>(defaultY);
   const [zoom, setZoom] = useState<number>(student.photoZoom || 1);
 
+  // Per-Student Preferences State (Track On Time default: true)
+  const initialTrackOnTime =
+    student.trackOnTime !== undefined
+      ? student.trackOnTime
+      : student.showOnTime !== undefined
+      ? student.showOnTime
+      : true;
+  const [trackOnTime, setTrackOnTime] = useState<boolean>(initialTrackOnTime);
+  const [showOnTime, setShowOnTime] = useState<boolean>(initialTrackOnTime);
+  const [showFocusScore, setShowFocusScore] = useState<boolean>(student.showFocusScore || false);
+  const [focusScore, setFocusScore] = useState<number>(student.focusScore || 95);
+  const [visibleTabs, setVisibleTabs] = useState<StudentTopNavTab[]>(
+    student.visibleTabs && student.visibleTabs.length > 0
+      ? student.visibleTabs
+      : ['homework', 'reading', 'progress', 'videos', 'notes']
+  );
+  const [visibleLearnSections, setVisibleLearnSections] = useState<LearnSection[]>(
+    student.visibleLearnSections && student.visibleLearnSections.length > 0
+      ? student.visibleLearnSections
+      : ['videos', 'tajweed']
+  );
+
   // Dragging gesture state for direct touch/mouse repositioning
   const isDraggingRef = useRef<boolean>(false);
   const dragStartRef = useRef<{ clientX: number; clientY: number; startX: number; startY: number }>({
@@ -85,6 +187,26 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
     setPosY(y);
     setZoom(student.photoZoom || 1);
     setShareToken(student.shareToken || student.id.slice(0, 8));
+    const resolvedTrack =
+      student.trackOnTime !== undefined
+        ? student.trackOnTime
+        : student.showOnTime !== undefined
+        ? student.showOnTime
+        : true;
+    setTrackOnTime(resolvedTrack);
+    setShowOnTime(resolvedTrack);
+    setShowFocusScore(student.showFocusScore || false);
+    setFocusScore(student.focusScore || 95);
+    setVisibleTabs(
+      student.visibleTabs && student.visibleTabs.length > 0
+        ? student.visibleTabs
+        : ['homework', 'reading', 'progress', 'videos', 'notes']
+    );
+    setVisibleLearnSections(
+      student.visibleLearnSections && student.visibleLearnSections.length > 0
+        ? student.visibleLearnSections
+        : ['videos', 'tajweed']
+    );
   }, [student]);
 
   // Attendance days local state
@@ -121,6 +243,74 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
     navigator.clipboard.writeText(url);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 2500);
+  };
+
+  // Preference Handlers with Autosave
+  const handleToggleTrackOnTime = (newValue: boolean) => {
+    setTrackOnTime(newValue);
+    setShowOnTime(newValue);
+    if (onUpdateStudentPreferences) {
+      onUpdateStudentPreferences(student.id, {
+        trackOnTime: newValue,
+        showOnTime: newValue,
+      });
+    }
+  };
+
+  const handleToggleFocusScore = (newValue: boolean) => {
+    setShowFocusScore(newValue);
+    if (onUpdateStudentPreferences) {
+      onUpdateStudentPreferences(student.id, { showFocusScore: newValue, focusScore });
+    }
+  };
+
+  const handleFocusScoreChange = (newScore: number) => {
+    setFocusScore(newScore);
+    if (onUpdateStudentPreferences) {
+      onUpdateStudentPreferences(student.id, { focusScore: newScore });
+    }
+  };
+
+  const handleToggleTab = (tabId: StudentTopNavTab) => {
+    let updated: StudentTopNavTab[];
+    if (visibleTabs.includes(tabId)) {
+      // Keep at least 1 tab visible
+      if (visibleTabs.length <= 1) return;
+      updated = visibleTabs.filter((t) => t !== tabId);
+    } else {
+      // Re-order according to ALL_NAV_TABS order
+      const newSet = new Set([...visibleTabs, tabId]);
+      updated = ALL_NAV_TABS.map((t) => t.id).filter((id) => newSet.has(id));
+    }
+    setVisibleTabs(updated);
+    if (onUpdateStudentPreferences) {
+      onUpdateStudentPreferences(student.id, { visibleTabs: updated });
+    }
+  };
+
+  const handleToggleLearnSection = (sec: LearnSection) => {
+    let updated: LearnSection[];
+    if (visibleLearnSections.includes(sec)) {
+      // At least one stays on
+      if (visibleLearnSections.length <= 1) return;
+      updated = visibleLearnSections.filter((s) => s !== sec);
+    } else {
+      const order: LearnSection[] = ['videos', 'tajweed'];
+      const set = new Set([...visibleLearnSections, sec]);
+      updated = order.filter((s) => set.has(s));
+    }
+    setVisibleLearnSections(updated);
+    if (onUpdateStudentPreferences) {
+      onUpdateStudentPreferences(student.id, { visibleLearnSections: updated });
+    }
+  };
+
+  const handleSetAllTabs = (all: boolean) => {
+    const updated = all ? ALL_NAV_TABS.map((t) => t.id) : ['homework'];
+    setVisibleTabs(updated as StudentTopNavTab[]);
+    if (onUpdateStudentPreferences) {
+      onUpdateStudentPreferences(student.id, { visibleTabs: updated as StudentTopNavTab[] });
+    }
   };
 
   // Client-side Image Compression via HTML5 Canvas
@@ -163,66 +353,66 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
         }
 
         ctx.drawImage(img, 0, 0, width, height);
-        // Compress as JPEG quality 0.82
-        const compressedBase64 = canvas.toDataURL('image/jpeg', 0.82);
+        // Use JPEG with 0.85 quality for sharp look and small payload
+        const compressedBase64 = canvas.toDataURL('image/jpeg', 0.85);
         resolve(compressedBase64);
       };
 
-      img.onerror = (err) => reject(err);
       reader.readAsDataURL(file);
     });
   };
 
-  // Photo file upload with 8MB size check and client compression
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    setFileError(null);
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Check size: Reject files > 8MB
-    const MAX_SIZE_BYTES = 8 * 1024 * 1024;
-    if (file.size > MAX_SIZE_BYTES) {
-      setFileError('Image file is too large (over 8MB). Please choose a smaller photo.');
-      if (fileInputRef.current) fileInputRef.current.value = '';
+    if (!file.type.startsWith('image/')) {
+      setFileError('يرجى اختيار ملف صورة صالح (JPG, PNG, WebP)');
       return;
     }
 
+    setFileError(null);
+    setIsCompressing(true);
+
     try {
-      setIsCompressing(true);
       const compressedDataUrl = await compressImage(file);
       setPhotoUrl(compressedDataUrl);
       setShowPhotoControls(true);
-      onUpdateStudentPhoto?.(student.id, compressedDataUrl, `${posX}% ${posY}%`, zoom);
-    } catch {
-      setFileError('An error occurred while processing the photo. Please try another file.');
+
+      if (onUpdateStudentPhoto) {
+        onUpdateStudentPhoto(student.id, compressedDataUrl, `${posX}% ${posY}%`, zoom);
+      }
+    } catch (err) {
+      console.error('Image compression error:', err);
+      setFileError('حدث خطأ أثناء معالجة الصورة، يرجى المحاولة مرة أخرى.');
     } finally {
       setIsCompressing(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  };
-
-  const handleUpdatePositionAndZoom = (newX: number, newY: number, newZoom: number) => {
-    const clampedX = Math.max(0, Math.min(100, Math.round(newX)));
-    const clampedY = Math.max(0, Math.min(100, Math.round(newY)));
-    const clampedZoom = Math.max(1.0, Math.min(2.5, Number(newZoom.toFixed(1))));
-
-    setPosX(clampedX);
-    setPosY(clampedY);
-    setZoom(clampedZoom);
-
-    if (photoUrl) {
-      onUpdateStudentPhoto?.(student.id, photoUrl, `${clampedX}% ${clampedY}%`, clampedZoom);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
   };
 
   const handleRemovePhoto = () => {
     setPhotoUrl(undefined);
     setShowPhotoControls(false);
-    onUpdateStudentPhoto?.(student.id, undefined);
+    setPosX(50);
+    setPosY(20);
+    setZoom(1);
+
+    if (onUpdateStudentPhoto) {
+      onUpdateStudentPhoto(student.id, undefined, '50% 20%', 1);
+    }
   };
 
-  // Direct Drag-to-Reposition Gesture Handlers on Live Frame
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handleSaveFraming = (newX = posX, newY = posY, newZoom = zoom) => {
+    if (onUpdateStudentPhoto && photoUrl) {
+      onUpdateStudentPhoto(student.id, photoUrl, `${newX}% ${newY}%`, newZoom);
+    }
+  };
+
+  // Drag Gesture Handlers
+  const handlePointerDown = (e: React.PointerEvent) => {
     if (!photoUrl) return;
     isDraggingRef.current = true;
     dragStartRef.current = {
@@ -231,480 +421,638 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
       startX: posX,
       startY: posY,
     };
-    e.preventDefault();
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isDraggingRef.current || !photoUrl) return;
-    const deltaX = (e.clientX - dragStartRef.current.clientX) * 0.4;
-    const deltaY = (e.clientY - dragStartRef.current.clientY) * 0.4;
-    const nextX = dragStartRef.current.startX - deltaX;
-    const nextY = dragStartRef.current.startY - deltaY;
-    handleUpdatePositionAndZoom(nextX, nextY, zoom);
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDraggingRef.current || !previewBoxRef.current) return;
+    const box = previewBoxRef.current.getBoundingClientRect();
+    const deltaX = e.clientX - dragStartRef.current.clientX;
+    const deltaY = e.clientY - dragStartRef.current.clientY;
+
+    const percentX = (deltaX / box.width) * 100;
+    const percentY = (deltaY / box.height) * 100;
+
+    const newX = Math.round(Math.max(0, Math.min(100, dragStartRef.current.startX - percentX)));
+    const newY = Math.round(Math.max(0, Math.min(100, dragStartRef.current.startY - percentY)));
+
+    setPosX(newX);
+    setPosY(newY);
   };
 
-  const handleMouseUp = () => {
+  const handlePointerUp = () => {
+    if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
+    handleSaveFraming(posX, posY, zoom);
   };
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (!photoUrl || e.touches.length !== 1) return;
-    isDraggingRef.current = true;
-    const touch = e.touches[0];
-    dragStartRef.current = {
-      clientX: touch.clientX,
-      clientY: touch.clientY,
-      startX: posX,
-      startY: posY,
-    };
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isDraggingRef.current || !photoUrl || e.touches.length !== 1) return;
-    const touch = e.touches[0];
-    const deltaX = (touch.clientX - dragStartRef.current.clientX) * 0.4;
-    const deltaY = (touch.clientY - dragStartRef.current.clientY) * 0.4;
-    const nextX = dragStartRef.current.startX - deltaX;
-    const nextY = dragStartRef.current.startY - deltaY;
-    handleUpdatePositionAndZoom(nextX, nextY, zoom);
-  };
-
-  const handleTouchEnd = () => {
-    isDraggingRef.current = false;
-  };
-
-  const handleWheel = (e: React.WheelEvent) => {
-    if (!photoUrl) return;
-    e.preventDefault();
-    const zoomDelta = e.deltaY < 0 ? 0.1 : -0.1;
-    handleUpdatePositionAndZoom(posX, posY, zoom + zoomDelta);
-  };
+  if (!isOpen) return null;
 
   return (
     <AnimatePresence>
-      {isOpen && (
-        <div
-          id="student-settings-modal-backdrop"
-          className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 select-none"
-          dir="ltr"
-        >
-          {/* Modal Card */}
-          <motion.div
-            id="student-settings-modal-card"
-            initial={{ opacity: 0, scale: 0.94, y: 15 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, y: 15 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
-            className="w-full max-w-lg bg-[#FAF6EE] text-[#1F2A3D] rounded-3xl shadow-2xl border border-[#B8860B]/35 overflow-hidden flex flex-col max-h-[92vh]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className="bg-gradient-to-r from-[#0E5C56] to-[#0A423E] text-[#F1E7CE] px-5 py-4 flex items-center justify-between border-b border-[#B8860B]/40 shrink-0 shadow-sm">
-              <div className="flex items-center gap-3">
-                <div
-                  className="w-10 h-10 rounded-full border-2 border-[#B8860B] flex items-center justify-center text-white font-bold text-base shadow-sm shrink-0"
-                  style={{ backgroundColor: student.color || '#0E5C56' }}
-                >
-                  {student.name.charAt(0)}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base sm:text-lg font-bold text-[#F1E7CE] font-sans">
-                      Student Settings
-                    </h2>
-                    <span className="text-xs bg-[#B8860B]/30 text-[#F1E7CE] px-2 py-0.5 rounded-full font-bold">
-                      {student.name}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#B8860B] font-sans truncate">
-                    {familyName} • Photo, Attendance Days & Direct Link
-                  </p>
-                </div>
-              </div>
+      <motion.div
+        key="student-settings-fullscreen"
+        initial={{ opacity: 0, y: 15 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 15 }}
+        transition={{ duration: 0.2 }}
+        className="fixed inset-0 z-50 bg-[#F5EFDD] flex flex-col overflow-hidden"
+      >
+        {/* Sticky App Bar Header */}
+        <header className="sticky top-0 z-20 bg-[#FAF6EE]/95 backdrop-blur-md border-b border-[#B8860B]/20 shadow-2xs shrink-0">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-3">
+            {/* Left: Back / Close button */}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex items-center gap-2 py-2 px-3 sm:px-4 rounded-xl bg-white/80 hover:bg-white border border-[#B8860B]/30 text-[#0E5C56] font-bold text-xs sm:text-sm shadow-2xs hover:shadow-xs transition-all cursor-pointer group active:scale-95"
+            >
+              <ArrowLeft className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-[#0E5C56] group-hover:-translate-x-0.5 transition-transform" />
+              <span>Back</span>
+            </button>
 
-              {/* Close button */}
-              <button
-                id="close-student-settings-btn"
-                type="button"
-                onClick={onClose}
-                aria-label="Close Settings"
-                className="p-1.5 rounded-lg text-[#F1E7CE] hover:text-white hover:bg-white/15 transition-colors cursor-pointer shrink-0"
+            {/* Center: Student Title & Avatar info */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 border-white shadow-2xs shrink-0 flex items-center justify-center font-bold text-white text-sm overflow-hidden"
+                style={{ backgroundColor: student.color }}
               >
-                <X className="w-5 h-5" />
-              </button>
+                {photoUrl ? (
+                  <img
+                    src={photoUrl}
+                    alt={student.name}
+                    className="w-full h-full object-cover"
+                    style={{
+                      objectPosition: `${posX}% ${posY}%`,
+                      transform: `scale(${zoom})`,
+                    }}
+                  />
+                ) : (
+                  student.name.charAt(0).toUpperCase()
+                )}
+              </div>
+              <div className="min-w-0 flex flex-col">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-sm sm:text-base font-bold text-[#1F2A3D] truncate">
+                    {student.name}
+                  </h1>
+                  {student.arabicName && (
+                    <span className="text-xs sm:text-sm font-semibold text-[#0E5C56]" dir="rtl">
+                      {student.arabicName}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-[#5B6478] truncate">
+                  Student Settings • {familyName}
+                </span>
+              </div>
             </div>
 
-            {/* Scrollable Content */}
-            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 no-scrollbar">
-              {/* =========================================================================
-                  Section 1: Student Photo
-                 ========================================================================= */}
-              <section id="settings-section-photo" className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[#0E5C56]">
-                    <Camera className="w-4.5 h-4.5 text-[#B8860B]" />
-                    <h3 className="text-xs sm:text-sm font-bold text-[#0E5C56]">
-                      Student Profile Photo
-                    </h3>
+            {/* Right: Autosave status & Done button */}
+            <div className="flex items-center gap-2">
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#16A34A] bg-[#16A34A]/10 px-2.5 py-1 rounded-full">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Autosaved</span>
+              </span>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="py-2 px-4 rounded-xl bg-[#0E5C56] hover:bg-[#0A423E] text-[#F1E7CE] font-bold text-xs sm:text-sm shadow-2xs transition-all cursor-pointer active:scale-95"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Scrollable Main Settings Body */}
+        <main className="flex-1 overflow-y-auto">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8">
+            {/* =========================================================================
+                Section 1: Student Profile Photo & Framing
+               ========================================================================= */}
+            <section className="bg-white rounded-3xl border border-[#B8860B]/25 p-5 sm:p-7 shadow-xs space-y-5">
+              <div className="flex items-center justify-between border-b border-[#B8860B]/15 pb-4">
+                <div className="flex items-center gap-2.5 text-[#0E5C56]">
+                  <div className="w-8 h-8 rounded-xl bg-[#0E5C56]/10 flex items-center justify-center text-[#0E5C56]">
+                    <Camera className="w-4 h-4" />
                   </div>
-                  <span className="text-[10px] font-bold text-[#0E5C56] bg-[#0E5C56]/15 px-2.5 py-0.5 rounded-full">
-                    Drag / Pinch to zoom
-                  </span>
+                  <div>
+                    <h2 className="text-sm sm:text-base font-bold text-[#1F2A3D]">
+                      Student Profile Photo
+                    </h2>
+                    <p className="text-xs text-[#5B6478]">
+                      Custom avatar, positioning & zoom controls
+                    </p>
+                  </div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-[#B8860B]/25 p-3.5 sm:p-4 shadow-2xs space-y-3.5">
-                  {/* File Error Notification */}
+                {photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPhotoControls(!showPhotoControls)}
+                    className="text-xs font-bold text-[#0E5C56] hover:text-[#0A423E] flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-[#FAF6EE] border border-[#B8860B]/30 hover:bg-[#F3EAD3] transition-colors cursor-pointer"
+                  >
+                    <Sliders className="w-3.5 h-3.5" />
+                    <span>{showPhotoControls ? 'Hide Framing' : 'Adjust Framing'}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Photo Upload & Preview Row */}
+              <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
+                {/* Photo Display / Interactive Framing Box */}
+                <div className="relative shrink-0 flex flex-col items-center gap-2">
+                  <div
+                    ref={previewBoxRef}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    className={`relative w-28 h-28 sm:w-32 sm:h-32 rounded-3xl overflow-hidden border-2 border-[#B8860B]/30 shadow-xs flex items-center justify-center bg-[#FAF6EE] ${
+                      photoUrl && showPhotoControls ? 'cursor-grab active:cursor-grabbing ring-2 ring-[#0E5C56]/40' : ''
+                    }`}
+                    style={{ backgroundColor: photoUrl ? undefined : student.color }}
+                  >
+                    {photoUrl ? (
+                      <img
+                        src={photoUrl}
+                        alt={student.name}
+                        draggable={false}
+                        className="w-full h-full object-cover pointer-events-none select-none transition-transform duration-75"
+                        style={{
+                          objectPosition: `${posX}% ${posY}%`,
+                          transform: `scale(${zoom})`,
+                        }}
+                      />
+                    ) : (
+                      <span className="text-3xl sm:text-4xl font-bold text-white uppercase select-none">
+                        {student.name.charAt(0)}
+                      </span>
+                    )}
+
+                    {/* Drag Guide Hint */}
+                    {photoUrl && showPhotoControls && (
+                      <div className="absolute inset-0 bg-black/20 flex items-center justify-center pointer-events-none opacity-0 hover:opacity-100 transition-opacity">
+                        <div className="bg-black/60 text-white text-[10px] font-bold px-2 py-1 rounded-full flex items-center gap-1 shadow-sm">
+                          <Move className="w-3 h-3" />
+                          <span>Drag to reposition</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {photoUrl && (
+                    <span className="text-[10px] font-bold text-[#5B6478]">
+                      {posX}% • {posY}%
+                    </span>
+                  )}
+                </div>
+
+                {/* Upload Actions & Controls */}
+                <div className="flex-1 w-full space-y-4">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleFileChange}
+                      className="hidden"
+                      id="student-photo-file-input"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isCompressing}
+                      className="py-2.5 px-4 rounded-xl bg-[#0E5C56] hover:bg-[#0A423E] text-[#F1E7CE] font-bold text-xs sm:text-sm flex items-center gap-2 shadow-2xs transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload className="w-4 h-4 text-[#B8860B]" />
+                      <span>{isCompressing ? 'Compressing...' : photoUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                    </button>
+
+                    {photoUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRemovePhoto}
+                        className="py-2.5 px-3.5 rounded-xl bg-white hover:bg-red-50 text-red-700 border border-red-200 font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        <span>Remove</span>
+                      </button>
+                    )}
+                  </div>
+
                   {fileError && (
-                    <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />
+                    <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-800 text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
                       <span>{fileError}</span>
                     </div>
                   )}
 
-                  {/* Portrait Live Preview with Direct Drag Support */}
-                  <div className="flex flex-col sm:flex-row items-center gap-4">
-                    {/* Live Portrait Frame Preview */}
-                    <div className="flex flex-col items-center">
-                      <div
-                        ref={previewBoxRef}
-                        onMouseDown={handleMouseDown}
-                        onMouseMove={handleMouseMove}
-                        onMouseUp={handleMouseUp}
-                        onTouchStart={handleTouchStart}
-                        onTouchMove={handleTouchMove}
-                        onTouchEnd={handleTouchEnd}
-                        onWheel={handleWheel}
-                        className={`w-32 h-40 sm:w-36 sm:h-44 bg-white rounded-[22px] border-2 border-[#B8860B]/40 overflow-hidden shadow-sm flex flex-col shrink-0 select-none ${
-                          photoUrl ? 'cursor-grab active:cursor-grabbing' : ''
-                        }`}
-                        title={photoUrl ? 'Drag photo directly to center, or use wheel to zoom' : ''}
-                      >
-                        <div className="relative flex-1 bg-gradient-to-b from-[#FAF6EE] to-[#EAE0CA] overflow-hidden flex items-center justify-center">
-                          {photoUrl ? (
-                            <img
-                              src={photoUrl}
-                              alt={student.name}
-                              className="w-full h-full object-cover pointer-events-none"
-                              style={{
-                                objectPosition: `${posX}% ${posY}%`,
-                                transform: zoom !== 1 ? `scale(${zoom})` : undefined,
-                              }}
-                            />
-                          ) : (
-                            <div
-                              className="w-full h-full flex flex-col items-center justify-center text-white"
-                              style={{
-                                background: `linear-gradient(135deg, ${student.color || '#0E5C56'}dd, ${student.color || '#0E5C56'})`,
-                              }}
-                            >
-                              <div className="w-12 h-12 rounded-full bg-white/20 border-2 border-white/40 flex items-center justify-center text-xl font-bold font-sans shadow-inner">
-                                {student.name.charAt(0)}
-                              </div>
-                              <span className="text-[11px] text-white/90 font-sans mt-1">
-                                {student.name}
-                              </span>
-                            </div>
-                          )}
-
-                          {photoUrl && (
-                            <div className="absolute bottom-1 right-1 bg-black/50 text-white text-[9px] px-1.5 py-0.5 rounded-full pointer-events-none">
-                              Drag to adjust
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="py-1 px-1 text-center bg-white border-t border-amber-100/60">
-                          <span className="font-bold text-xs text-[#B8860B] block truncate">
-                            {student.name}
-                          </span>
-                        </div>
+                  {/* Framing Sliders */}
+                  {photoUrl && showPhotoControls && (
+                    <div className="p-4 bg-[#FAF6EE] border border-[#B8860B]/25 rounded-2xl space-y-3.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#0E5C56] flex items-center gap-1.5">
+                          <ZoomIn className="w-3.5 h-3.5" /> Zoom & Focus
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPosX(50);
+                            setPosY(20);
+                            setZoom(1);
+                            handleSaveFraming(50, 20, 1);
+                          }}
+                          className="text-[11px] font-bold text-[#5B6478] hover:text-[#0E5C56] flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCw className="w-3 h-3" /> Reset
+                        </button>
                       </div>
-                      <span className="text-[10px] text-[#5B6478] mt-1">
-                        {photoUrl ? 'Drag to position face' : 'No photo uploaded yet'}
-                      </span>
-                    </div>
 
-                    {/* Controls & Upload Button */}
-                    <div className="flex-1 space-y-2.5 w-full">
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/png, image/jpeg, image/jpg, image/webp"
-                        onChange={handleFileChange}
-                        className="hidden"
-                      />
-
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={isCompressing}
-                        className="w-full py-2.5 px-3 rounded-xl bg-[#0E5C56] hover:bg-[#0A423E] text-[#F1E7CE] text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs active:scale-98 disabled:opacity-50"
-                      >
-                        {isCompressing ? (
-                          <>
-                            <RotateCw className="w-4 h-4 animate-spin text-[#B8860B]" />
-                            <span>Compressing photo...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Upload className="w-4 h-4 text-[#B8860B]" />
-                            <span>Choose Photo from Device</span>
-                          </>
-                        )}
-                      </button>
-
-                      {photoUrl && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setShowPhotoControls(!showPhotoControls)}
-                            className="flex-1 py-1.5 px-2 rounded-xl bg-[#FAF6EE] hover:bg-[#F3EAD3] border border-[#B8860B]/30 text-[#0E5C56] text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <Sliders className="w-3.5 h-3.5 text-[#B8860B]" />
-                            <span>{showPhotoControls ? 'Hide Sliders' : 'Fine-Tune Sliders'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={handleRemovePhoto}
-                            title="Remove photo and return to initial"
-                            className="p-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
-
-                      <p className="text-[11px] text-[#5B6478] leading-relaxed">
-                        Photos are compressed locally for fast loading. Drag on the preview to position or adjust zoom below.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Centering & Zoom Adjusters */}
-                  {(showPhotoControls || photoUrl) && (
-                    <div className="bg-[#FAF6EE] p-3 rounded-xl border border-[#B8860B]/20 space-y-3">
-                      {/* Vertical Centering (Y-axis) */}
                       <div className="space-y-1">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-[#0E5C56] flex items-center gap-1">
-                            <Move className="w-3.5 h-3.5 text-[#B8860B]" />
-                            Vertical Center (Top / Bottom):
-                          </span>
-                          <span className="font-mono text-[#5B6478] font-semibold">{posY}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="0"
-                          max="100"
-                          value={posY}
-                          onChange={(e) =>
-                            handleUpdatePositionAndZoom(posX, parseInt(e.target.value, 10), zoom)
-                          }
-                          className="w-full accent-[#0E5C56] cursor-pointer"
-                        />
-                        <div className="flex items-center justify-between text-[10px] text-[#5B6478]">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdatePositionAndZoom(posX, 10, zoom)}
-                            className="px-2 py-0.5 rounded bg-white border border-[#B8860B]/20 hover:bg-[#F3EAD3]"
-                          >
-                            Top (10%)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdatePositionAndZoom(posX, 30, zoom)}
-                            className="px-2 py-0.5 rounded bg-white border border-[#B8860B]/20 hover:bg-[#F3EAD3]"
-                          >
-                            Mid-Top (30%)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdatePositionAndZoom(posX, 50, zoom)}
-                            className="px-2 py-0.5 rounded bg-white border border-[#B8860B]/20 hover:bg-[#F3EAD3]"
-                          >
-                            Center (50%)
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Zoom Slider */}
-                      <div className="space-y-1 pt-1 border-t border-[#B8860B]/15">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-[#0E5C56] flex items-center gap-1">
-                            <ZoomIn className="w-3.5 h-3.5 text-[#B8860B]" />
-                            Zoom Level:
-                          </span>
-                          <span className="font-mono text-[#5B6478] font-semibold">
-                            {zoom.toFixed(1)}x
-                          </span>
+                        <div className="flex justify-between text-[11px] text-[#5B6478]">
+                          <span>Zoom</span>
+                          <span className="font-bold">{zoom.toFixed(1)}x</span>
                         </div>
                         <input
                           type="range"
                           min="1"
                           max="2.5"
-                          step="0.1"
+                          step="0.05"
                           value={zoom}
-                          onChange={(e) =>
-                            handleUpdatePositionAndZoom(posX, posY, parseFloat(e.target.value))
-                          }
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value);
+                            setZoom(val);
+                            handleSaveFraming(posX, posY, val);
+                          }}
                           className="w-full accent-[#0E5C56] cursor-pointer"
                         />
                       </div>
                     </div>
                   )}
                 </div>
-              </section>
+              </div>
+            </section>
 
-              {/* =========================================================================
-                  Section 2: Weekly Attendance Days
-                 ========================================================================= */}
-              <section id="settings-section-attendance-days" className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[#0E5C56]">
-                    <Calendar className="w-4.5 h-4.5 text-[#B8860B]" />
-                    <h3 className="text-xs sm:text-sm font-bold text-[#0E5C56]">
-                      Weekly Attendance Days
-                    </h3>
+
+
+            {/* =========================================================================
+                Section 3: Top Navigation Menus Visibility Customization
+               ========================================================================= */}
+            <section className="bg-white rounded-3xl border border-[#B8860B]/25 p-5 sm:p-7 shadow-xs space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#B8860B]/15 pb-4">
+                <div className="flex items-center gap-2.5 text-[#0E5C56]">
+                  <div className="w-8 h-8 rounded-xl bg-[#0E5C56]/10 flex items-center justify-center text-[#0E5C56]">
+                    <Sliders className="w-4 h-4" />
                   </div>
-                  <span className="text-[10px] font-bold text-[#B8860B] bg-[#B8860B]/15 px-2.5 py-0.5 rounded-full">
-                    {studentAttendanceDays.length} days/week
-                  </span>
+                  <div>
+                    <h2 className="text-sm sm:text-base font-bold text-[#1F2A3D]">
+                      Top Navigation Tabs Visibility (القوائم العلوية)
+                    </h2>
+                    <p className="text-xs text-[#5B6478]">
+                      Choose which top tabs are visible to this student (e.g. hide Islamic or Reading)
+                    </p>
+                  </div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-[#B8860B]/25 p-3.5 sm:p-4 shadow-2xs space-y-3">
-                  <p className="text-[11.5px] sm:text-xs text-[#5B6478] font-medium leading-relaxed">
-                    Select the days this student attends class:
-                  </p>
+                <div className="flex items-center gap-2 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => handleSetAllTabs(true)}
+                    className="text-xs font-bold text-[#0E5C56] hover:text-[#0A423E] py-1.5 px-3 rounded-lg bg-[#FAF6EE] border border-[#B8860B]/30 hover:bg-[#F3EAD3] transition-colors cursor-pointer"
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const defaults: StudentTopNavTab[] = ['homework', 'reading', 'progress', 'videos', 'notes'];
+                      setVisibleTabs(defaults);
+                      if (onUpdateStudentPreferences) {
+                        onUpdateStudentPreferences(student.id, { visibleTabs: defaults });
+                      }
+                    }}
+                    className="text-xs font-bold text-[#5B6478] hover:text-[#0E5C56] py-1.5 px-3 rounded-lg bg-gray-100 hover:bg-gray-200 transition-colors cursor-pointer"
+                  >
+                    Default
+                  </button>
+                </div>
+              </div>
 
-                  {/* Weekdays Toggle Chips */}
-                  <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center">
-                    {WEEK_DAYS.map((day) => {
-                      const isSelected = studentAttendanceDays.includes(day.id);
-                      return (
-                        <button
-                          key={`att-day-${day.id}`}
-                          type="button"
-                          onClick={() => handleToggleDay(day.id)}
-                          className={`py-2 px-1 rounded-xl text-xs font-bold transition-all cursor-pointer flex flex-col items-center justify-center gap-1 border shadow-2xs ${
-                            isSelected
-                              ? 'bg-[#0E5C56] text-[#F1E7CE] border-[#0E5C56] shadow-xs scale-102 ring-1 ring-[#0E5C56]'
-                              : 'bg-[#FAF6EE] text-[#5B6478] border-[#B8860B]/20 hover:bg-[#F3EAD3]'
+              {/* 5 Tabs Cards Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {ALL_NAV_TABS.map((tab) => {
+                  const isVisible = visibleTabs.includes(tab.id);
+                  const Icon = tab.icon;
+
+                  return (
+                    <div
+                      key={tab.id}
+                      className={`rounded-2xl border transition-all select-none overflow-hidden ${
+                        isVisible
+                          ? 'bg-[#FAF6EE] border-[#0E5C56]/40 shadow-xs'
+                          : 'bg-gray-50/70 border-gray-200 opacity-60 hover:opacity-85'
+                      }`}
+                    >
+                      <div
+                        onClick={() => handleToggleTab(tab.id)}
+                        className="p-3.5 sm:p-4 cursor-pointer flex items-start justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                              isVisible ? 'bg-[#0E5C56] text-white shadow-2xs' : 'bg-gray-200 text-gray-500'
+                            }`}
+                          >
+                            <Icon className="w-4.5 h-4.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs sm:text-sm font-bold text-[#1F2A3D]">
+                                {tab.title}
+                              </span>
+                              <span className="text-[11px] font-semibold text-[#0E5C56]" dir="rtl">
+                                {tab.arabicTitle}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#5B6478] leading-snug line-clamp-2 mt-0.5">
+                              {tab.description}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Custom Checkbox/Toggle */}
+                        <div
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-1 transition-colors ${
+                            isVisible
+                              ? 'bg-[#0E5C56] border-[#0E5C56] text-white'
+                              : 'bg-white border-gray-300'
                           }`}
                         >
-                          <span className="text-[10px] sm:text-[11px] leading-none">{day.short}</span>
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              isSelected ? 'bg-[#B8860B]' : 'bg-transparent'
-                            }`}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
+                          {isVisible && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        </div>
+                      </div>
 
-                  {/* Quick Preset Buttons */}
-                  <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                    <span className="text-[10.5px] font-bold text-[#5B6478]">Presets:</span>
-                    <button
-                      type="button"
-                      onClick={() => handleSetPresetDays([1, 5])}
-                      className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg border transition-colors cursor-pointer ${
-                        studentAttendanceDays.length === 2 &&
-                        studentAttendanceDays.includes(1) &&
-                        studentAttendanceDays.includes(5)
-                          ? 'bg-[#0E5C56] text-white border-[#0E5C56]'
-                          : 'bg-[#FAF6EE] text-[#0E5C56] border-[#B8860B]/30 hover:bg-[#F3EAD3]'
-                      }`}
-                    >
-                      Mon + Fri
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSetPresetDays([0, 2, 4])}
-                      className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg border transition-colors cursor-pointer ${
-                        studentAttendanceDays.length === 3 &&
-                        studentAttendanceDays.includes(0) &&
-                        studentAttendanceDays.includes(2) &&
-                        studentAttendanceDays.includes(4)
-                          ? 'bg-[#0E5C56] text-white border-[#0E5C56]'
-                          : 'bg-[#FAF6EE] text-[#0E5C56] border-[#B8860B]/30 hover:bg-[#F3EAD3]'
-                      }`}
-                    >
-                      Sun + Tue + Thu
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSetPresetDays([6, 1, 3])}
-                      className={`text-[10.5px] font-bold px-2 py-0.5 rounded-lg border transition-colors cursor-pointer ${
-                        studentAttendanceDays.length === 3 &&
-                        studentAttendanceDays.includes(6) &&
-                        studentAttendanceDays.includes(1) &&
-                        studentAttendanceDays.includes(3)
-                          ? 'bg-[#0E5C56] text-white border-[#0E5C56]'
-                          : 'bg-[#FAF6EE] text-[#0E5C56] border-[#B8860B]/30 hover:bg-[#F3EAD3]'
-                      }`}
-                    >
-                      Sat + Mon + Wed
-                    </button>
-                  </div>
+                      {/* Sub-sections controls specifically under Learn (videos) tab when visible */}
+                      {tab.id === 'videos' && isVisible && (
+                        <div className="px-3.5 pb-3 pt-1 border-t border-[#0E5C56]/15 bg-white/60 space-y-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#0E5C56]">
+                            Sections (أقسام التعلم)
+                          </span>
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            {/* Islamic switch (section id: videos) */}
+                            <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-xl border border-[#E4DCC8] flex-1">
+                              <span className="text-[11px] font-semibold text-[#1F2A3D]">Islamic</span>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-label="Islamic section"
+                                aria-checked={visibleLearnSections.includes('videos')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleLearnSection('videos');
+                                }}
+                                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                  visibleLearnSections.includes('videos') ? 'bg-[#0F6E56]' : 'bg-gray-300'
+                                }`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                                    visibleLearnSections.includes('videos') ? 'translate-x-4' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            </div>
 
-                  {/* Summary of Active Days */}
-                  <div className="pt-2.5 border-t border-[#B8860B]/15 flex items-center justify-between text-[11px] sm:text-xs text-[#0E5C56] bg-[#FAF6EE] px-3 py-2 rounded-xl">
-                    <span className="font-semibold">Active Days:</span>
-                    <span className="font-bold text-[#0E5C56]">
-                      {getAttendanceDaysSummary(studentAttendanceDays)}
-                    </span>
+                            {/* Tajweed switch */}
+                            <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-xl border border-[#E4DCC8] flex-1">
+                              <span className="text-[11px] font-semibold text-[#1F2A3D]">Tajweed</span>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={visibleLearnSections.includes('tajweed')}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleLearnSection('tajweed');
+                                }}
+                                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                  visibleLearnSections.includes('tajweed') ? 'bg-[#0F6E56]' : 'bg-gray-300'
+                                }`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                                    visibleLearnSections.includes('tajweed') ? 'translate-x-4' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="p-3 bg-[#FAF6EE] border border-[#B8860B]/20 rounded-xl text-xs text-[#5B6478] flex items-center justify-between">
+                <span>Active Visible Tabs:</span>
+                <span className="font-bold text-[#0E5C56]">
+                  {visibleTabs.length} of {ALL_NAV_TABS.length} enabled
+                </span>
+              </div>
+            </section>
+
+            {/* =========================================================================
+                Section 4: Weekly Attendance Days
+               ========================================================================= */}
+            <section className="bg-white rounded-3xl border border-[#B8860B]/25 p-5 sm:p-7 shadow-xs space-y-5">
+              <div className="flex items-center justify-between border-b border-[#B8860B]/15 pb-4">
+                <div className="flex items-center gap-2.5 text-[#0E5C56]">
+                  <div className="w-8 h-8 rounded-xl bg-[#0E5C56]/10 flex items-center justify-center text-[#0E5C56]">
+                    <Calendar className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm sm:text-base font-bold text-[#1F2A3D]">
+                      Weekly Attendance Schedule
+                    </h2>
+                    <p className="text-xs text-[#5B6478]">
+                      Days this student has active Qur&apos;an sessions each week
+                    </p>
                   </div>
                 </div>
-              </section>
+              </div>
 
-              {/* =========================================================================
-                  Section 3: Shareable Direct Link (Copy Link Only)
-                 ========================================================================= */}
-              <section id="settings-section-share-link" className="pt-1">
+              {/* Day selection buttons */}
+              <div className="grid grid-cols-7 gap-1.5 sm:gap-2.5">
+                {WEEK_DAYS.map((day) => {
+                  const isSelected = studentAttendanceDays.includes(day.id);
+                  return (
+                    <button
+                      key={day.id}
+                      type="button"
+                      onClick={() => handleToggleDay(day.id)}
+                      className={`flex flex-col items-center justify-center py-2.5 sm:py-3.5 px-1 rounded-2xl border transition-all cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#0E5C56] border-[#0E5C56] text-[#F1E7CE] shadow-xs scale-[1.02]'
+                          : 'bg-[#FAF6EE] border-[#B8860B]/30 text-[#5B6478] hover:bg-[#F3EAD3]'
+                      }`}
+                    >
+                      <span className="text-xs sm:text-sm font-bold">{day.short}</span>
+                      <span
+                        className={`text-[10px] mt-0.5 font-semibold ${
+                          isSelected ? 'text-[#F1E7CE]/90' : 'text-[#5B6478]/80'
+                        }`}
+                        dir="rtl"
+                      >
+                        {DAY_ARABIC[day.id] || day.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Quick Preset Buttons */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-[#5B6478]">Presets:</span>
+                  <button
+                    type="button"
+                    onClick={() => handleSetPresetDays([1, 5])}
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                      studentAttendanceDays.length === 2 &&
+                      studentAttendanceDays.includes(1) &&
+                      studentAttendanceDays.includes(5)
+                        ? 'bg-[#0E5C56] text-white border-[#0E5C56]'
+                        : 'bg-[#FAF6EE] text-[#0E5C56] border-[#B8860B]/30 hover:bg-[#F3EAD3]'
+                    }`}
+                  >
+                    Mon + Fri
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetPresetDays([0, 2, 4])}
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                      studentAttendanceDays.length === 3 &&
+                      studentAttendanceDays.includes(0) &&
+                      studentAttendanceDays.includes(2) &&
+                      studentAttendanceDays.includes(4)
+                        ? 'bg-[#0E5C56] text-white border-[#0E5C56]'
+                        : 'bg-[#FAF6EE] text-[#0E5C56] border-[#B8860B]/30 hover:bg-[#F3EAD3]'
+                    }`}
+                  >
+                    Sun + Tue + Thu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetPresetDays([6, 1, 3])}
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                      studentAttendanceDays.length === 3 &&
+                      studentAttendanceDays.includes(6) &&
+                      studentAttendanceDays.includes(1) &&
+                      studentAttendanceDays.includes(3)
+                        ? 'bg-[#0E5C56] text-white border-[#0E5C56]'
+                        : 'bg-[#FAF6EE] text-[#0E5C56] border-[#B8860B]/30 hover:bg-[#F3EAD3]'
+                    }`}
+                  >
+                    Sat + Mon + Wed
+                  </button>
+                </div>
+
+                <div className="text-xs text-[#0E5C56] bg-[#FAF6EE] px-3 py-1.5 rounded-xl border border-[#B8860B]/20">
+                  <span className="font-semibold">Active Days: </span>
+                  <span className="font-bold">{getAttendanceDaysSummary(studentAttendanceDays)}</span>
+                </div>
+              </div>
+            </section>
+
+            {/* =========================================================================
+                Section: Track On Time (Per-student setting)
+               ========================================================================= */}
+            <section className="bg-white rounded-3xl border border-[#B8860B]/25 p-5 sm:p-7 shadow-xs">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-[#0E5C56]/10 flex items-center justify-center text-[#0E5C56] shrink-0">
+                    <Clock className="w-5 h-5 stroke-[2.2]" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm sm:text-base font-bold text-[#1F2A3D]">
+                      Track On Time
+                    </h2>
+                    <p className="text-xs text-[#5B6478] mt-0.5">
+                      Show the On Time score on this student&apos;s homework cards
+                    </p>
+                  </div>
+                </div>
+
+                {/* Toggle Switch */}
                 <button
-                  id="modal-copy-share-btn"
                   type="button"
-                  onClick={handleCopyLink}
-                  className={`w-full py-3.5 px-4 rounded-2xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs active:scale-[0.99] border ${
-                    copiedLink
-                      ? 'bg-[#16A34A] text-white border-[#16A34A]'
-                      : 'bg-[#0E5C56] hover:bg-[#0A423E] text-[#F1E7CE] border-[#0E5C56]'
-                  }`}
+                  role="switch"
+                  aria-checked={trackOnTime}
+                  aria-label="Track On Time"
+                  disabled={!isTeacherMode}
+                  onClick={() => isTeacherMode && handleToggleTrackOnTime(!trackOnTime)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    isTeacherMode ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                  } ${trackOnTime ? 'bg-[#0E5C56]' : 'bg-gray-300'}`}
                 >
-                  {copiedLink ? (
-                    <>
-                      <Check className="w-4 h-4 stroke-[2.5]" />
-                      <span>Link Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Link2 className="w-4 h-4 text-[#B8860B]" />
-                      <span>Copy Link</span>
-                    </>
-                  )}
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                      trackOnTime ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
                 </button>
-              </section>
-            </div>
+              </div>
+            </section>
 
-            {/* Modal Footer */}
-            <div className="p-3 sm:p-4 bg-[#F5EFDD] border-t border-[#B8860B]/20 flex items-center justify-between shrink-0">
-              <span className="text-[11px] text-[#5B6478] font-medium">
-                Changes saved automatically
-              </span>
+            {/* =========================================================================
+                Section 5: Direct Student Link (Single Copy Button)
+               ========================================================================= */}
+            <section className="bg-white rounded-3xl border border-[#B8860B]/25 p-5 sm:p-7 shadow-xs space-y-4">
+              <div className="flex items-center justify-between border-b border-[#B8860B]/15 pb-4">
+                <div className="flex items-center gap-2.5 text-[#0E5C56]">
+                  <div className="w-8 h-8 rounded-xl bg-[#0E5C56]/10 flex items-center justify-center text-[#0E5C56]">
+                    <Link2 className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm sm:text-base font-bold text-[#1F2A3D]">
+                      Direct Student Link
+                    </h2>
+                    <p className="text-xs text-[#5B6478]">
+                      Copy shareable direct URL for this student
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               <button
-                id="done-student-settings-btn"
+                id="modal-copy-share-btn"
                 type="button"
-                onClick={onClose}
-                className="px-6 py-2 rounded-xl bg-[#0E5C56] hover:bg-[#0A423E] text-[#F1E7CE] text-xs font-bold transition-all cursor-pointer shadow-xs"
+                onClick={handleCopyLink}
+                className={`w-full py-3.5 px-4 rounded-2xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs active:scale-[0.99] border ${
+                  copiedLink
+                    ? 'bg-[#16A34A] text-white border-[#16A34A]'
+                    : 'bg-[#0E5C56] hover:bg-[#0A423E] text-[#F1E7CE] border-[#0E5C56]'
+                }`}
               >
-                Done
+                {copiedLink ? (
+                  <>
+                    <Check className="w-4 h-4 stroke-[2.5]" />
+                    <span>Link Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-4 h-4 text-[#B8860B]" />
+                    <span>Copy Link</span>
+                  </>
+                )}
               </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
+            </section>
+          </div>
+        </main>
+      </motion.div>
     </AnimatePresence>
   );
 };
