@@ -52,6 +52,7 @@ import {
   subscribeToSupabaseChanges,
   syncAllLocalDataToSupabase,
   updateStudentTrackOnTimeInSupabase,
+  updateStudentVisibleTabsInSupabase,
 } from './services/supabaseService';
 
 const STORAGE_KEY = 'sanad_homework_data_v5';
@@ -346,6 +347,14 @@ export default function App() {
 
   // Parent Report Modal State (Teacher Mode Only)
   const [isParentReportOpen, setIsParentReportOpen] = useState<boolean>(false);
+
+  // Track last homework edit for the Undo button inside the bottom-right menu
+  const [lastUndo, setLastUndo] = useState<{
+    label: string;
+    studentId: string;
+    prevEntry: Entry;
+    currentEntryId: string;
+  } | null>(null);
 
   // Header auto-hide on scroll-down, show on scroll-up
   const [headerVisible, setHeaderVisible] = useState<boolean>(true);
@@ -857,12 +866,15 @@ export default function App() {
     }
   };
 
-  // Handler for double-tapping any student tab in the bottom switcher
+  // Handler for double-tapping any student tab in the bottom switcher: jumps to Homework
   const handleDoubleTapStudent = (studentId: string) => {
     setActiveStudentId(studentId);
-    if (activeTab === 'homework' && scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
-    }
+    setActiveTab('homework');
+    requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      }
+    });
   };
 
   // Scroll listener: throttled via requestAnimationFrame to guarantee smooth, lag-free scrolling
@@ -929,6 +941,38 @@ export default function App() {
       id: generateHomeworkEntryId(activeStudent.id, updated.date),
     };
 
+    const existingEntry = activeStudent.entries.find(
+      (e) => e.id === updated.id || e.date === updated.date
+    );
+    if (existingEntry) {
+      let label: string | null = null;
+      if (existingEntry.hifzGrade !== standardUpdated.hifzGrade) {
+        label = `grade ${existingEntry.hifzGrade ?? '—'} → ${standardUpdated.hifzGrade ?? '—'}`;
+      } else if (existingEntry.murajaaGrade !== standardUpdated.murajaaGrade) {
+        label = `grade ${existingEntry.murajaaGrade ?? '—'} → ${standardUpdated.murajaaGrade ?? '—'}`;
+      } else if (existingEntry.thirdGrade !== standardUpdated.thirdGrade) {
+        label = `reading ${existingEntry.thirdGrade === 100 ? 'Done' : '—'} → ${standardUpdated.thirdGrade === 100 ? 'Done' : '—'}`;
+      } else if (existingEntry.onTimeScore !== standardUpdated.onTimeScore) {
+        label = `on time ${existingEntry.onTimeScore ?? '—'} → ${standardUpdated.onTimeScore ?? '—'}`;
+      } else if (existingEntry.hifzText !== standardUpdated.hifzText) {
+        label = 'hifz edited';
+      } else if (existingEntry.murajaaText !== standardUpdated.murajaaText) {
+        label = 'review edited';
+      } else if (existingEntry.thirdText !== standardUpdated.thirdText) {
+        label = 'reading edited';
+      } else if (existingEntry.homeworkCount !== standardUpdated.homeworkCount) {
+        label = `rows ${existingEntry.homeworkCount ?? 2} → ${standardUpdated.homeworkCount ?? 2}`;
+      }
+      if (label) {
+        setLastUndo({
+          label,
+          studentId: activeStudent.id,
+          prevEntry: existingEntry,
+          currentEntryId: standardUpdated.id,
+        });
+      }
+    }
+
     setData((prev) => {
       const updatedStudents = prev.students.map((s) => {
         if (s.id !== activeStudent.id) return s;
@@ -949,6 +993,64 @@ export default function App() {
         console.error('Failed to sync updated entry to Supabase:', err)
       );
     }
+  };
+
+  // Safely move an entry to a new date (no overwrite if date already exists; preserves all 3 homeworks & grades)
+  const handleMoveEntryDate = (entry: Entry, newDate: string): boolean => {
+    if (!activeStudent || !newDate) return false;
+    if (newDate === entry.date) return true;
+
+    const hasConflict = activeStudent.entries.some(
+      (e) => e.date === newDate && e.id !== entry.id
+    );
+    if (hasConflict) {
+      return false;
+    }
+
+    const newId = generateHomeworkEntryId(activeStudent.id, newDate);
+    const movedEntry: Entry = {
+      ...entry,
+      id: newId,
+      date: newDate,
+    };
+
+    setLastUndo({
+      label: `date ${entry.date} → ${newDate}`,
+      studentId: activeStudent.id,
+      prevEntry: entry,
+      currentEntryId: newId,
+    });
+
+    setData((prev) => {
+      const updatedStudents = prev.students.map((s) => {
+        if (s.id !== activeStudent.id) return s;
+        return {
+          ...s,
+          entries: s.entries.map((e) => (e.id === entry.id ? movedEntry : e)),
+        };
+      });
+      return { ...prev, students: updatedStudents };
+    });
+
+    if (isSupabaseConfigured()) {
+      upsertEntryInSupabase(activeStudent.id, movedEntry)
+        .then((ok) => {
+          if (ok && entry.id !== newId) {
+            deleteEntryInSupabase(entry.id).catch((err) =>
+              console.error('Failed to remove old entry after date move:', err)
+            );
+          }
+        })
+        .catch((err) =>
+          console.error('Failed to sync moved entry to Supabase:', err)
+        );
+    }
+
+    const [y, m] = newDate.split('-').map(Number);
+    if (y && m && (visibleYearMonth.year !== y || visibleYearMonth.month !== m)) {
+      setVisibleYearMonth({ year: y, month: m });
+    }
+    return true;
   };
 
   const handleDeleteEntry = (entryId: string, entryDate?: string) => {
@@ -1087,21 +1189,40 @@ export default function App() {
     });
   };
 
-  // Handle copying the last N days (1 to 7) with ALL data onto next scheduled attendance days
-  const handleCopyLastNDays = (n: number, includeGrades: boolean) => {
-    if (!activeStudent || !activeStudent.entries || activeStudent.entries.length === 0) return;
-    const sorted = [...activeStudent.entries].sort((a, b) => b.date.localeCompare(a.date));
-    const lastN = sorted.slice(0, Math.min(n, sorted.length));
-    if (lastN.length === 0) return;
+  // Handle copying the last N days (1 to 14) for a specific student onto their next scheduled attendance days
+  const handleCopyLastNDays = (
+    studentId: string,
+    n: number
+  ): { copiedCount: number; requestedCount: number; availableCount: number } => {
+    const targetStudent = data.students.find((s) => s.id === studentId);
+    if (!targetStudent || !targetStudent.entries || targetStudent.entries.length === 0) {
+      return { copiedCount: 0, requestedCount: n, availableCount: 0 };
+    }
+
+    const targetFamily = data.families.find((f) => f.studentIds.includes(studentId));
+    const sorted = [...targetStudent.entries].sort((a, b) => b.date.localeCompare(a.date));
+    const availableCount = sorted.length;
+    const countToCopy = Math.max(0, Math.min(n, availableCount));
+    const lastN = sorted.slice(0, countToCopy);
+    if (lastN.length === 0) {
+      return { copiedCount: 0, requestedCount: n, availableCount: 0 };
+    }
 
     // Capture and preserve scroll position unchanged
     const currentScrollTop = scrollContainerRef.current?.scrollTop;
     skipResetScrollToTopRef.current = true;
 
     const attendanceSchedule =
-      activeStudent.attendanceDays && activeStudent.attendanceDays.length > 0
-        ? activeStudent.attendanceDays
-        : activeFamily?.attendanceDays || [1, 5];
+      targetStudent.attendanceDays && targetStudent.attendanceDays.length > 0
+        ? targetStudent.attendanceDays
+        : targetFamily?.attendanceDays || [1, 5];
+
+    const shouldTrackOnTime =
+      targetStudent.trackOnTime !== undefined
+        ? targetStudent.trackOnTime
+        : targetStudent.showOnTime !== undefined
+        ? targetStudent.showOnTime
+        : true;
 
     // Order chronologically so they are placed in the same order
     const chronological = [...lastN].reverse();
@@ -1112,27 +1233,30 @@ export default function App() {
       const nextDate = getNextAttendanceDate(currDate, attendanceSchedule);
       currDate = nextDate;
 
+      const hasThird = Boolean(item.thirdText && item.thirdText.trim().length > 0);
+      const resolvedHomeworkCount = item.homeworkCount || (hasThird ? 3 : 2);
+
       const newEntry: Entry = {
-        id: generateHomeworkEntryId(activeStudent.id, nextDate),
+        id: generateHomeworkEntryId(targetStudent.id, nextDate),
         date: nextDate,
         hifzText: item.hifzText || '',
-        hifzGrade: includeGrades ? item.hifzGrade : null,
+        hifzGrade: item.hifzGrade ?? null,
         murajaaText: item.murajaaText || '',
-        murajaaGrade: includeGrades ? item.murajaaGrade : null,
-        thirdText: item.thirdText || '',
-        thirdGrade: includeGrades ? item.thirdGrade : null,
-        fourthText: item.fourthText || '',
-        fourthGrade: includeGrades ? item.fourthGrade : null,
-        homeworkCount: item.homeworkCount || 2,
-        onTimeScore: includeGrades ? item.onTimeScore : null,
-        focusScore: includeGrades ? item.focusScore : null,
+        murajaaGrade: item.murajaaGrade ?? null,
+        thirdText: hasThird ? item.thirdText : undefined,
+        thirdGrade: hasThird ? (item.thirdGrade ?? null) : undefined,
+        fourthText: item.fourthText || undefined,
+        fourthGrade: item.fourthGrade ?? undefined,
+        homeworkCount: resolvedHomeworkCount,
+        onTimeScore: shouldTrackOnTime ? (item.onTimeScore ?? null) : null,
+        focusScore: item.focusScore ?? null,
       };
       newEntries.push(newEntry);
     }
 
     setData((prev) => {
       const updatedStudents = prev.students.map((s) => {
-        if (s.id !== activeStudent.id) return s;
+        if (s.id !== targetStudent.id) return s;
         return {
           ...s,
           entries: [...newEntries, ...s.entries],
@@ -1143,7 +1267,7 @@ export default function App() {
 
     if (isSupabaseConfigured()) {
       for (const entry of newEntries) {
-        upsertEntryInSupabase(activeStudent.id, entry).catch((err) =>
+        upsertEntryInSupabase(targetStudent.id, entry).catch((err) =>
           console.error('Failed to save copied entry to Supabase:', err)
         );
       }
@@ -1154,7 +1278,18 @@ export default function App() {
       if (scrollContainerRef.current && currentScrollTop !== undefined) {
         scrollContainerRef.current.scrollTop = currentScrollTop;
       }
+      requestAnimationFrame(() => {
+        if (scrollContainerRef.current && currentScrollTop !== undefined) {
+          scrollContainerRef.current.scrollTop = currentScrollTop;
+        }
+      });
     });
+
+    return {
+      copiedCount: newEntries.length,
+      requestedCount: n,
+      availableCount,
+    };
   };
 
   // Surah Memorization Status Update Handler
@@ -1334,7 +1469,7 @@ export default function App() {
   };
 
   // Student Preferences Handler (Track On-Time toggle, Focus Rate toggle/score, Visible top tabs, Learn sections)
-  const handleUpdateStudentPreferences = (
+  const handleUpdateStudentPreferences = async (
     studentId: string,
     preferences: {
       trackOnTime?: boolean;
@@ -1344,7 +1479,47 @@ export default function App() {
       visibleTabs?: StudentTopNavTab[];
       visibleLearnSections?: LearnSection[];
     }
-  ) => {
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (preferences.trackOnTime !== undefined) {
+      if (!isSupabaseConfigured()) {
+        return { ok: false, error: 'Database is not connected.' };
+      }
+
+      const result = await updateStudentTrackOnTimeInSupabase(studentId, preferences.trackOnTime);
+      if (!result.ok) {
+        return result;
+      }
+    }
+
+    if (preferences.visibleTabs !== undefined || preferences.visibleLearnSections !== undefined) {
+      if (!isSupabaseConfigured()) {
+        return { ok: false, error: 'Database is not connected.' };
+      }
+
+      const currentStudent = data.students.find((st) => st.id === studentId);
+      const nextVisibleTabs: StudentTopNavTab[] =
+        preferences.visibleTabs && preferences.visibleTabs.length > 0
+          ? preferences.visibleTabs
+          : currentStudent?.visibleTabs && currentStudent.visibleTabs.length > 0
+          ? currentStudent.visibleTabs
+          : ['homework', 'reading', 'progress', 'videos', 'notes'];
+      const nextLearnSections: LearnSection[] =
+        preferences.visibleLearnSections && preferences.visibleLearnSections.length > 0
+          ? preferences.visibleLearnSections
+          : currentStudent?.visibleLearnSections && currentStudent.visibleLearnSections.length > 0
+          ? currentStudent.visibleLearnSections
+          : ['videos', 'tajweed'];
+
+      const result = await updateStudentVisibleTabsInSupabase(
+        studentId,
+        nextVisibleTabs,
+        nextLearnSections
+      );
+      if (!result.ok) {
+        return result;
+      }
+    }
+
     setData((prev) => ({
       ...prev,
       students: prev.students.map((st) =>
@@ -1357,11 +1532,7 @@ export default function App() {
       ),
     }));
 
-    if (preferences.trackOnTime !== undefined && isSupabaseConfigured()) {
-      updateStudentTrackOnTimeInSupabase(studentId, preferences.trackOnTime).catch((err) =>
-        console.warn('Supabase trackOnTime update error:', err)
-      );
-    }
+    return { ok: true };
   };
 
   // Student Memorization Focus Notes & Recitation Bookmark Handler
@@ -1843,6 +2014,7 @@ export default function App() {
                           showFocusScore={activeStudent?.showFocusScore ?? false}
                           focusScore={activeStudent?.focusScore ?? 95}
                           onUpdateEntry={handleUpdateEntry}
+                          onMoveEntryDate={handleMoveEntryDate}
                           onDeleteEntry={handleDeleteEntry}
                           onDuplicateEntry={handleDuplicateEntry}
                           onUpdateSurahStatus={handleUpdateSurahStatus}
@@ -1911,12 +2083,11 @@ export default function App() {
               })()
             )}
 
-            {/* Teacher / Parent Edit Mode: Single "Repeat +" Button, "Copy last days", & Voice AI Button */}
+            {/* Teacher / Parent Edit Mode: Centered "Repeat +" Button */}
             {canEditCurrentFamily && (
               <AddHomeworkRow
                 lastEntry={mostRecentStudentEntry}
                 onRepeatLastEntry={handleRepeatLastHomework}
-                onCopyLastNDays={handleCopyLastNDays}
                 onOpenVoiceDictation={() => setIsVoiceModalOpen(true)}
               />
             )}
@@ -1957,6 +2128,36 @@ export default function App() {
         onOpenAttendance={() => setIsFamilyAttendanceOpen(true)}
         onOpenStudentSettings={(st) => setSettingsStudentId(st.id)}
         onResetData={handleResetData}
+        lastUndoLabel={lastUndo?.label ?? null}
+        onUndoLastChange={() => {
+          if (!lastUndo) return;
+          const { studentId, prevEntry, currentEntryId } = lastUndo;
+          setLastUndo(null);
+          setData((prev) => ({
+            ...prev,
+            students: prev.students.map((s) => {
+              if (s.id !== studentId) return s;
+              const exists = s.entries.some((e) => e.id === currentEntryId || e.id === prevEntry.id);
+              const newEntries = exists
+                ? s.entries.map((e) =>
+                    e.id === currentEntryId || e.id === prevEntry.id ? prevEntry : e
+                  )
+                : [...s.entries, prevEntry];
+              return { ...s, entries: newEntries };
+            }),
+          }));
+          if (isSupabaseConfigured()) {
+            upsertEntryInSupabase(studentId, prevEntry)
+              .then((ok) => {
+                if (ok && currentEntryId !== prevEntry.id) {
+                  deleteEntryInSupabase(currentEntryId).catch((err) =>
+                    console.error('Failed to delete moved entry during undo:', err)
+                  );
+                }
+              })
+              .catch((err) => console.error('Failed to sync undo to Supabase:', err));
+          }
+        }}
       />
 
       {/* Teacher / Parent Password Modal */}
@@ -1982,12 +2183,17 @@ export default function App() {
         />
       )}
 
-      {/* Parent Report Modal (Teacher Mode Only) */}
+      {/* Parent Report Modal */}
       <ParentReportModal
         isOpen={isParentReportOpen}
         onClose={() => setIsParentReportOpen(false)}
         students={data.students}
         initialStudent={activeStudent}
+        canEditStudent={(studentId) => {
+          const famId = data.families.find((f) => f.studentIds.includes(studentId))?.id;
+          return canEdit(authState, famId);
+        }}
+        onCopyLastNDays={handleCopyLastNDays}
       />
 
       {/* Dedicated Separate Page / Modal for Student Settings (Attendance Days & Direct Share Link) */}

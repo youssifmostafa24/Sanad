@@ -1,10 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   MoreVertical,
+  MoreHorizontal,
   Shield,
   ShieldCheck,
   ShieldOff,
-  Database,
   Layers,
   Calendar,
   Settings,
@@ -12,6 +12,7 @@ import {
   LogOut,
   KeyRound,
   FileText,
+  Undo2,
 } from 'lucide-react';
 import { Student, AuthState } from '../types';
 
@@ -32,6 +33,8 @@ interface AppBottomBarProps {
   onOpenAttendance?: () => void;
   onOpenStudentSettings?: (student: Student) => void;
   onResetData?: () => void;
+  lastUndoLabel?: string | null;
+  onUndoLastChange?: () => void;
 }
 
 export const AppBottomBar: React.FC<AppBottomBarProps> = ({
@@ -51,12 +54,23 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
   onOpenAttendance,
   onOpenStudentSettings,
   onResetData,
+  lastUndoLabel,
+  onUndoLastChange,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isConfirmingReset, setIsConfirmingReset] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const lastTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
+  const lastMenuTapRef = useRef<number>(0);
 
   const activeStudent = students.find((s) => s.id === activeStudentId) || null;
+
+  const closeMenu = () => {
+    setIsMenuOpen(false);
+    setIsMoreOpen(false);
+    setIsConfirmingReset(false);
+  };
 
   // Close menu on outside click or Escape key
   useEffect(() => {
@@ -64,13 +78,17 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
 
     const handleClickOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setIsMenuOpen(false);
+        closeMenu();
       }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setIsMenuOpen(false);
+        if (isConfirmingReset) {
+          setIsConfirmingReset(false);
+        } else {
+          closeMenu();
+        }
       }
     };
 
@@ -81,7 +99,7 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isMenuOpen]);
+  }, [isMenuOpen, isConfirmingReset]);
 
   const handleStudentClick = (studentId: string) => {
     const now = Date.now();
@@ -93,6 +111,30 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
     } else {
       lastTapRef.current = { id: studentId, time: now };
       onSelectStudent(studentId);
+    }
+  };
+
+  const handleMenuButtonClick = () => {
+    if (isTeacherMode) {
+      const now = Date.now();
+      const timeDiff = now - lastMenuTapRef.current;
+
+      if (lastMenuTapRef.current > 0 && timeDiff > 0 && timeDiff <= 300) {
+        lastMenuTapRef.current = 0;
+        closeMenu();
+        onOpenPortal();
+        return;
+      }
+
+      lastMenuTapRef.current = now;
+    } else {
+      lastMenuTapRef.current = 0;
+    }
+
+    if (isMenuOpen) {
+      closeMenu();
+    } else {
+      setIsMenuOpen(true);
     }
   };
 
@@ -126,13 +168,13 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
                 type="button"
                 aria-selected={isActive}
                 onClick={() => handleStudentClick(student.id)}
-                className={`h-11 px-4 rounded-full flex items-center justify-center shrink-0 cursor-pointer select-none transition-all active:scale-95 outline-none focus-visible:ring-2 focus-visible:ring-[#0F6E56]/40 whitespace-nowrap ${
+                className={`h-11 px-4 rounded-full flex items-center justify-center shrink-0 cursor-pointer select-none touch-manipulation transition-all active:scale-95 outline-none focus-visible:ring-2 focus-visible:ring-[#0F6E56]/40 whitespace-nowrap ${
                   isActive
                     ? 'bg-[#0F6E56] text-white shadow-xs'
                     : 'bg-transparent text-[#1F2A3D] hover:bg-black/5'
                 }`}
               >
-                <span className="text-[15px] font-medium leading-none whitespace-nowrap">
+                <span className="text-[15px] font-bold leading-none whitespace-nowrap">
                   {student.name}
                 </span>
               </button>
@@ -147,14 +189,14 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
             <button
               id="bottom-menu-btn"
               type="button"
-              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              onClick={handleMenuButtonClick}
               aria-label={isTeacherMode ? 'Teacher mode active' : 'Menu'}
               aria-expanded={isMenuOpen}
               style={{
                 backgroundColor: isTeacherMode ? '#FAC775' : '#EDE4D0',
                 color: isTeacherMode ? '#412402' : '#4A3E2D',
               }}
-              className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer relative shadow-xs border border-black/10 hover:brightness-95 outline-none focus-visible:ring-2 focus-visible:ring-[#0F6E56]/40"
+              className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 cursor-pointer touch-manipulation relative shadow-xs border border-black/10 hover:brightness-95 outline-none focus-visible:ring-2 focus-visible:ring-[#0F6E56]/40"
             >
               {isTeacherMode ? (
                 <ShieldCheck className="w-5 h-5 text-[#412402]" />
@@ -177,169 +219,237 @@ export const AppBottomBar: React.FC<AppBottomBarProps> = ({
               <div
                 id="bottom-actions-dropdown"
                 role="menu"
-                className="absolute bottom-full right-0 mb-2 w-64 bg-white rounded-2xl shadow-2xl border border-[#E4DCC8] p-2 z-50 text-left animate-in fade-in zoom-in-95 duration-150"
+                className="absolute bottom-full right-0 mb-2.5 w-[296px] sm:w-[316px] max-w-[calc(100vw-24px)] bg-[#FCFCFA] rounded-[24px] shadow-[0_14px_40px_rgba(0,0,0,0.16)] border border-[#EAE8E1] p-3.5 z-50 text-left space-y-2.5 animate-in fade-in zoom-in-95 duration-150"
               >
-                {/* 1. Teacher Mode Toggle / Exit */}
-                {isTeacherMode ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onToggleTeacherMode();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 cursor-pointer transition-colors active:scale-98"
+                {/* 1. Compact Top Row: Sync status on left + ⋯ button on right */}
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span
+                    className={`text-[13.5px] font-semibold whitespace-nowrap truncate ${
+                      isSupabaseConnected ? 'text-[#0E7A2B]' : 'text-amber-700'
+                    }`}
                   >
-                    <ShieldOff className="w-4 h-4 text-red-500 shrink-0" />
-                    <span>Exit teacher mode</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      if (authState.role === 'teacher') {
-                        onToggleTeacherMode();
-                      } else {
-                        onOpenTeacherLogin();
-                      }
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-[#0E5C56] hover:bg-[#EAF6EE] cursor-pointer transition-colors active:scale-98"
-                  >
-                    <Shield className="w-4 h-4 text-[#0E5C56] shrink-0" />
-                    <span>Teacher mode</span>
-                  </button>
-                )}
+                    {isSupabaseConnected ? 'Saved' : 'Reconnecting...'}
+                  </span>
 
-                {/* 2. Sync Status */}
-                <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/60 my-1 text-[11px] font-semibold text-slate-600">
-                  <div className="flex items-center gap-2">
-                    <Database className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Sync status</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        isSupabaseConnected ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
-                      }`}
-                    />
-                    <span className={isSupabaseConnected ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
-                      {isSupabaseConnected ? 'Connected & saved' : 'Reconnecting...'}
-                    </span>
-                  </div>
+                  <button
+                    type="button"
+                    aria-label="More options"
+                    aria-expanded={isMoreOpen}
+                    onClick={() => {
+                      setIsMoreOpen((prev) => {
+                        if (prev) setIsConfirmingReset(false);
+                        return !prev;
+                      });
+                    }}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                      isMoreOpen
+                        ? 'bg-[#EFECE4] text-[#1F2421]'
+                        : 'text-[#1F2421] hover:bg-black/5'
+                    }`}
+                  >
+                    <MoreHorizontal className="w-5 h-5" />
+                  </button>
                 </div>
 
-                <div className="my-1 border-t border-gray-100" />
+                {/* Hidden actions inside ⋯: Exit teacher mode, Reset demo data (with confirmation), Logout */}
+                {isMoreOpen && (
+                  <div className="border-b border-[#EAE8E1] pb-2.5 px-1 space-y-1">
+                    {isTeacherMode ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onToggleTeacherMode();
+                        }}
+                        className="w-full py-2 px-1.5 rounded-xl flex items-center gap-2.5 text-[14px] font-medium text-[#1F2421] hover:bg-black/5 cursor-pointer transition-colors"
+                      >
+                        <ShieldOff className="w-4 h-4 text-[#1F2421] shrink-0" />
+                        <span>Exit teacher mode</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          if (authState.role === 'teacher') {
+                            onToggleTeacherMode();
+                          } else {
+                            onOpenTeacherLogin();
+                          }
+                        }}
+                        className="w-full py-2 px-1.5 rounded-xl flex items-center gap-2.5 text-[14px] font-medium text-[#0B6A53] hover:bg-[#F2F7F5] cursor-pointer transition-colors"
+                      >
+                        <Shield className="w-4 h-4 text-[#0B6A53] shrink-0" />
+                        <span>Teacher mode</span>
+                      </button>
+                    )}
 
-                {/* 3. Main Portal (All Families) */}
+                    {onResetData && (
+                      isConfirmingReset ? (
+                        <div className="bg-[#FDF4F4] border border-[#E5C6C6] rounded-[12px] px-2.5 py-2 flex items-center justify-between gap-2 my-0.5">
+                          <span className="text-[12px] font-semibold text-[#7A2020] leading-tight">
+                            Reset demo data?
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setIsConfirmingReset(false)}
+                              className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-[11.5px] font-semibold text-[#4A4E4A] hover:bg-gray-50 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeMenu();
+                                onResetData();
+                              }}
+                              className="px-2 py-1 rounded-lg bg-[#9E2A2B] hover:bg-[#822021] text-white text-[11.5px] font-bold cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => setIsConfirmingReset(true)}
+                          className="w-full py-2 px-1.5 rounded-xl flex items-center gap-2.5 text-[14px] font-medium text-[#1F2421] hover:bg-black/5 cursor-pointer transition-colors"
+                        >
+                          <RotateCcw className="w-4 h-4 text-[#1F2421] shrink-0" />
+                          <span>Reset demo data</span>
+                        </button>
+                      )
+                    )}
+
+                    {authState.role !== 'student' ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onLogout();
+                        }}
+                        className="w-full py-2 px-1.5 rounded-xl flex items-center gap-2.5 text-[14px] font-medium text-[#8C2626] hover:bg-[#FDF4F4] cursor-pointer transition-colors"
+                      >
+                        <LogOut className="w-4 h-4 text-[#8C2626] shrink-0" />
+                        <span>Logout</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenTeacherLogin();
+                        }}
+                        className="w-full py-2 px-1.5 rounded-xl flex items-center gap-2.5 text-[14px] font-medium text-[#0B6A53] hover:bg-[#F2F7F5] cursor-pointer transition-colors"
+                      >
+                        <KeyRound className="w-4 h-4 text-[#0B6A53] shrink-0" />
+                        <span>Login</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* 2. Large green Main Portal button */}
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    setIsMenuOpen(false);
+                    closeMenu();
                     onOpenPortal();
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#1F2A3D] hover:bg-slate-50 cursor-pointer transition-colors"
+                  className="w-full h-[52px] rounded-[16px] bg-[#0B6A53] hover:bg-[#085442] text-white px-4 flex items-center justify-center gap-2.5 transition-all cursor-pointer active:scale-[0.99] shadow-xs"
                 >
-                  <Layers className="w-4 h-4 text-[#8C6700] shrink-0" />
-                  <span>Main Portal (All Families)</span>
+                  <Layers className="w-5 h-5 text-white shrink-0" />
+                  <span className="text-[18px] font-semibold leading-none">
+                    All Students
+                  </span>
                 </button>
 
-                {/* 4. Student Attendance */}
-                {onOpenAttendance && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onOpenAttendance();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#1F2A3D] hover:bg-slate-50 cursor-pointer transition-colors"
-                  >
-                    <Calendar className="w-4 h-4 text-[#0E5C56] shrink-0" />
-                    <span>Student Attendance</span>
-                  </button>
+                {/* 3. One row of 3 icons: Attendance, Report, Settings */}
+                {(onOpenAttendance ||
+                  (isTeacherMode && onOpenParentReport) ||
+                  (activeStudent && onOpenStudentSettings)) && (
+                  <div className="bg-[#F3F2EE] rounded-[16px] p-1.5 flex items-stretch gap-1">
+                    {onOpenAttendance && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenAttendance();
+                        }}
+                        className="flex-1 min-w-0 py-2.5 px-1 rounded-[12px] hover:bg-black/5 flex flex-col items-center justify-center gap-1 text-[#1F2421] transition-colors cursor-pointer active:scale-[0.98]"
+                      >
+                        <Calendar className="w-5 h-5 text-[#1F2421] shrink-0" />
+                        <span className="text-[12.5px] font-medium leading-tight truncate max-w-full">
+                          Attendance
+                        </span>
+                      </button>
+                    )}
+
+                    {isTeacherMode && onOpenParentReport && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenParentReport();
+                        }}
+                        className="flex-1 min-w-0 py-2.5 px-1 rounded-[12px] hover:bg-black/5 flex flex-col items-center justify-center gap-1 text-[#1F2421] transition-colors cursor-pointer active:scale-[0.98]"
+                      >
+                        <FileText className="w-5 h-5 text-[#1F2421] shrink-0" />
+                        <span className="text-[12.5px] font-medium leading-tight truncate max-w-full">
+                          Report
+                        </span>
+                      </button>
+                    )}
+
+                    {activeStudent && onOpenStudentSettings && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          closeMenu();
+                          onOpenStudentSettings(activeStudent);
+                        }}
+                        className="flex-1 min-w-0 py-2.5 px-1 rounded-[12px] hover:bg-black/5 flex flex-col items-center justify-center gap-1 text-[#1F2421] transition-colors cursor-pointer active:scale-[0.98]"
+                      >
+                        <Settings className="w-5 h-5 text-[#1F2421] shrink-0" />
+                        <span className="text-[12.5px] font-medium leading-tight truncate max-w-full">
+                          Settings
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 )}
 
-                {/* 5. Student Settings */}
-                {activeStudent && onOpenStudentSettings && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onOpenStudentSettings(activeStudent);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#1F2A3D] hover:bg-slate-50 cursor-pointer transition-colors"
-                  >
-                    <Settings className="w-4 h-4 text-[#0E5C56] shrink-0" />
-                    <span>Student Settings</span>
-                  </button>
-                )}
-
-                {/* 6. Parent Report (Teacher Mode Only) */}
-                {isTeacherMode && onOpenParentReport && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onOpenParentReport();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#1F2A3D] hover:bg-slate-50 cursor-pointer transition-colors"
-                  >
-                    <FileText className="w-4 h-4 text-[#0E5C56] shrink-0" />
-                    <span>Parent report</span>
-                  </button>
-                )}
-
-                {/* 6. Reset Demo Data */}
-                {onResetData && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsMenuOpen(false);
-                      onResetData();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-50 hover:text-slate-700 cursor-pointer transition-colors"
-                  >
-                    <RotateCcw className="w-4 h-4 text-slate-400 shrink-0" />
-                    <span>Reset Demo Data</span>
-                  </button>
-                )}
-
-                {/* 7. Login / Logout */}
-                <div className="pt-1 mt-1 border-t border-gray-100">
-                  {authState.role !== 'student' ? (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setIsMenuOpen(false);
-                        onLogout();
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 cursor-pointer transition-colors"
-                    >
-                      <LogOut className="w-4 h-4 text-red-500 shrink-0" />
-                      <span>Logout ({authState.role})</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setIsMenuOpen(false);
-                        onOpenTeacherLogin();
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#0E5C56] hover:bg-[#EAF6EE] cursor-pointer transition-colors"
-                    >
-                      <KeyRound className="w-4 h-4 text-[#0E5C56] shrink-0" />
-                      <span>Login / Teacher Access</span>
-                    </button>
-                  )}
-                </div>
+                {/* 4. Small Undo button with description of last edit */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!lastUndoLabel || !onUndoLastChange}
+                  onClick={() => {
+                    if (!lastUndoLabel || !onUndoLastChange) return;
+                    closeMenu();
+                    onUndoLastChange();
+                  }}
+                  className={`w-full h-11 rounded-[14px] bg-white border border-[#E2DFD7] px-3 flex items-center justify-center gap-2 text-[13.5px] font-medium transition-all ${
+                    lastUndoLabel && onUndoLastChange
+                      ? 'text-[#1F2421] hover:bg-[#F7F6F2] cursor-pointer active:scale-[0.99]'
+                      : 'text-[#8C8F8B] opacity-60 cursor-default'
+                  }`}
+                >
+                  <Undo2 className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
+                    {lastUndoLabel ? `Undo · ${lastUndoLabel}` : 'Undo · no recent change'}
+                  </span>
+                </button>
               </div>
             )}
           </div>

@@ -132,13 +132,13 @@ export const Header: React.FC<HeaderProps> = ({
             id="portal-home-nav-btn"
             type="button"
             onClick={handlePortalClick}
-            aria-label="Main Portal - Quran Homework"
+            aria-label="All Students - Quran Homework"
             title={
               isParent
                 ? 'Parent view (Scoped to family)'
                 : isTeacher
-                ? 'Main Portal (All Families)'
-                : 'Main Portal / Login'
+                ? 'All Students'
+                : 'All Students / Login'
             }
             className={`p-0.5 rounded-full hover:scale-105 active:scale-95 transition-all flex items-center justify-center group shrink-0 ${
               isParent ? 'opacity-80 cursor-default' : 'cursor-pointer'
@@ -246,7 +246,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <form onSubmit={handlePasswordSubmit} className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-[#B8860B] uppercase tracking-wider">
-                      {promptTarget === 'portal' ? 'Main Portal Access' : 'Teacher Access'}
+                      {promptTarget === 'portal' ? 'All Students Access' : 'Teacher Access'}
                     </span>
                   </div>
 

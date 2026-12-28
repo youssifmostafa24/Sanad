@@ -12,16 +12,25 @@ import {
   CheckCircle2,
   Calendar,
   BookOpen,
+  Copy,
 } from 'lucide-react';
 import { toBlob } from 'html-to-image';
 import { Student, Entry } from '../types';
 import { formatLocalDate, parseLocalDate } from '../utils/dateUtils';
+
+interface CopyResult {
+  copiedCount: number;
+  requestedCount: number;
+  availableCount: number;
+}
 
 interface ParentReportModalProps {
   isOpen: boolean;
   onClose: () => void;
   students: Student[];
   initialStudent: Student | null;
+  canEditStudent?: (studentId: string) => boolean;
+  onCopyLastNDays?: (studentId: string, n: number) => CopyResult;
 }
 
 type PeriodChip = '7' | '14' | '30' | 'custom';
@@ -31,9 +40,17 @@ export const ParentReportModal: React.FC<ParentReportModalProps> = ({
   onClose,
   students,
   initialStudent,
+  canEditStudent,
+  onCopyLastNDays,
 }) => {
-  // Navigation step: 'options' | 'result'
-  const [step, setStep] = useState<'options' | 'result'>('options');
+  // Navigation step: 'options' | 'copy' | 'result'
+  const [step, setStep] = useState<'options' | 'copy' | 'result'>('options');
+
+  // Copy last days state
+  const [copyDaysInput, setCopyDaysInput] = useState<string>('3');
+  const [copyMessage, setCopyMessage] = useState<{ text: string; tone: 'info' | 'warning' } | null>(null);
+  const [hasCopiedPartial, setHasCopiedPartial] = useState<boolean>(false);
+  const copyCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Selected student
   const [selectedStudentId, setSelectedStudentId] = useState<string>(
@@ -74,9 +91,23 @@ export const ParentReportModal: React.FC<ParentReportModalProps> = ({
   const fromListRef = useRef<HTMLDivElement>(null);
   const toListRef = useRef<HTMLDivElement>(null);
 
+  // Cleanup copy auto-close timer
+  useEffect(() => {
+    return () => {
+      if (copyCloseTimerRef.current) {
+        clearTimeout(copyCloseTimerRef.current);
+        copyCloseTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Reset when opened
   useEffect(() => {
     if (isOpen) {
+      if (copyCloseTimerRef.current) {
+        clearTimeout(copyCloseTimerRef.current);
+        copyCloseTimerRef.current = null;
+      }
       setStep('options');
       if (initialStudent) {
         setSelectedStudentId(initialStudent.id);
@@ -89,6 +120,9 @@ export const ParentReportModal: React.FC<ParentReportModalProps> = ({
       setIsFromOpen(false);
       setIsToOpen(false);
       setIsStudentDropdownOpen(false);
+      setCopyDaysInput('3');
+      setCopyMessage(null);
+      setHasCopiedPartial(false);
     }
   }, [isOpen, initialStudent, todayStr]);
 
@@ -97,8 +131,10 @@ export const ParentReportModal: React.FC<ParentReportModalProps> = ({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (step === 'result') {
+        if (step === 'result' || step === 'copy') {
           setStep('options');
+          setCopyMessage(null);
+          setHasCopiedPartial(false);
         } else {
           onClose();
         }
@@ -112,6 +148,44 @@ export const ParentReportModal: React.FC<ParentReportModalProps> = ({
   const selectedStudent = useMemo(() => {
     return students.find((s) => s.id === selectedStudentId) || students[0] || null;
   }, [students, selectedStudentId]);
+
+  const canEditSelectedStudent = useMemo(() => {
+    if (!selectedStudent || !canEditStudent || !onCopyLastNDays) return false;
+    return canEditStudent(selectedStudent.id);
+  }, [selectedStudent, canEditStudent, onCopyLastNDays]);
+
+  const parsedCopyDays = useMemo(() => {
+    const num = parseInt(copyDaysInput, 10);
+    if (isNaN(num)) return null;
+    return Math.floor(num);
+  }, [copyDaysInput]);
+
+  const isCopyDaysValid = parsedCopyDays !== null && parsedCopyDays >= 1 && parsedCopyDays <= 14;
+
+  const handleConfirmCopy = () => {
+    if (!selectedStudent || !onCopyLastNDays || !isCopyDaysValid || parsedCopyDays === null) return;
+    const result = onCopyLastNDays(selectedStudent.id, parsedCopyDays);
+    if (result.copiedCount === 0) {
+      setCopyMessage({
+        text: `No entries available to copy for ${selectedStudent.name}.`,
+        tone: 'warning',
+      });
+      return;
+    }
+    if (result.copiedCount < result.requestedCount) {
+      setHasCopiedPartial(true);
+      setCopyMessage({
+        text: `Copied ${result.copiedCount} ${result.copiedCount === 1 ? 'day' : 'days'} (only ${result.availableCount} available)`,
+        tone: 'info',
+      });
+      if (copyCloseTimerRef.current) clearTimeout(copyCloseTimerRef.current);
+      copyCloseTimerRef.current = setTimeout(() => {
+        onClose();
+      }, 2200);
+      return;
+    }
+    onClose();
+  };
 
   // Effective start and end dates
   const effectiveStart = useMemo(() => {
@@ -670,16 +744,218 @@ export const ParentReportModal: React.FC<ParentReportModalProps> = ({
               )}
             </div>
 
-            {/* Create report button (50px height) */}
-            <button
-              type="button"
-              onClick={() => {
-                setStep('result');
-              }}
-              className="w-full h-[50px] rounded-xl bg-[#1F5A4E] hover:bg-[#16433a] text-white font-bold text-sm shadow-sm transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-2"
-            >
-              <span>Create report</span>
-            </button>
+            {/* Actions */}
+            <div className="space-y-2">
+              {/* Create report button (50px height) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('result');
+                }}
+                className="w-full h-[50px] rounded-xl bg-[#1F5A4E] hover:bg-[#16433a] text-white font-bold text-sm shadow-sm transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-2"
+              >
+                <span>Create report</span>
+              </button>
+
+              {/* Secondary Copy last days button (Editors only) */}
+              {canEditSelectedStudent && (
+                <button
+                  id="report-modal-copy-last-days-btn"
+                  type="button"
+                  onClick={() => {
+                    setCopyDaysInput('3');
+                    setCopyMessage(null);
+                    setHasCopiedPartial(false);
+                    setIsStudentDropdownOpen(false);
+                    setIsFromOpen(false);
+                    setIsToOpen(false);
+                    setStep('copy');
+                  }}
+                  className="w-full h-[46px] rounded-xl border border-[#1F5A4E]/35 bg-white hover:bg-[#EAF6EE]/60 text-[#1F5A4E] font-bold text-sm transition-all cursor-pointer active:scale-[0.98] flex items-center justify-center gap-2"
+                >
+                  <Copy className="w-4 h-4 text-[#1F5A4E]" />
+                  <span>Copy last days</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          VIEW 1B: COPY LAST DAYS STEP (EDITORS ONLY)
+         ========================================================================= */}
+      {step === 'copy' && selectedStudent && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="copy-days-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: 'rgba(0,0,0,0.45)' }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <div
+            className="w-full max-w-[360px] rounded-[20px] bg-[#F8F5EC] p-5 shadow-xl text-[#1F2A3D] space-y-4 focus:outline-none"
+            style={{ transform: 'none' }}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-[#E4DCC8] pb-3">
+              <div className="flex items-center gap-2 font-bold text-base text-[#1F5A4E]">
+                <Copy className="w-5 h-5 text-[#1F5A4E]" />
+                <span id="copy-days-modal-title">Copy last days</span>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:text-gray-700 hover:bg-black/5 cursor-pointer transition-colors"
+              >
+                <X className="w-4.5 h-4.5" />
+              </button>
+            </div>
+
+            {/* Target student summary */}
+            <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-[#E4DCC8]">
+              <div
+                className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 overflow-hidden"
+                style={{ backgroundColor: selectedStudent.color || '#0E5C56' }}
+              >
+                {selectedStudent.photoUrl ? (
+                  <img
+                    src={selectedStudent.photoUrl}
+                    alt={selectedStudent.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  selectedStudent.name.charAt(0).toUpperCase()
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#1F2A3D] truncate">{selectedStudent.name}</p>
+                <p className="text-[11px] text-[#5B6478]">
+                  {(selectedStudent.entries || []).length}{' '}
+                  {(selectedStudent.entries || []).length === 1 ? 'entry' : 'entries'} available
+                </p>
+              </div>
+            </div>
+
+            {/* Question + Quick Choices + Custom Input */}
+            <div className="space-y-2.5">
+              <label
+                htmlFor="copy-last-days-input"
+                className="text-sm font-bold text-[#1F2A3D] block"
+              >
+                How many days to copy?
+              </label>
+
+              {/* Quick choices: 1, 2, 3, 5, 7 */}
+              <div className="grid grid-cols-5 gap-1.5">
+                {[1, 2, 3, 5, 7].map((num) => {
+                  const isSelected = parsedCopyDays === num;
+                  return (
+                    <button
+                      key={`copy-quick-${num}`}
+                      type="button"
+                      disabled={hasCopiedPartial}
+                      onClick={() => {
+                        setCopyDaysInput(String(num));
+                        setCopyMessage(null);
+                      }}
+                      className={`h-10 rounded-xl text-sm font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                        isSelected
+                          ? 'bg-[#1F5A4E] text-white shadow-xs'
+                          : 'bg-white border border-[#E4DCC8] text-[#1F2A3D] hover:border-[#1F5A4E]/50'
+                      }`}
+                    >
+                      {num}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom number input (1 to 14) */}
+              <div className="flex items-center gap-2 pt-0.5">
+                <span className="text-xs font-semibold text-[#5B6478] shrink-0">Custom (1–14):</span>
+                <input
+                  id="copy-last-days-input"
+                  type="number"
+                  min={1}
+                  max={14}
+                  step={1}
+                  disabled={hasCopiedPartial}
+                  value={copyDaysInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      setCopyDaysInput('');
+                    } else {
+                      const val = parseInt(raw, 10);
+                      if (!isNaN(val)) {
+                        setCopyDaysInput(String(Math.min(14, Math.max(0, val))));
+                      }
+                    }
+                    setCopyMessage(null);
+                  }}
+                  placeholder="1–14"
+                  className="w-24 h-10 px-3 rounded-xl bg-white border border-[#E4DCC8] focus:border-[#1F5A4E] focus:outline-none text-sm font-bold text-[#1F2A3D] text-center tabular-nums disabled:opacity-50"
+                />
+              </div>
+              {copyDaysInput !== '' && !isCopyDaysValid && (
+                <p className="text-[11px] font-semibold text-[#B45309]">
+                  Please enter a number between 1 and 14.
+                </p>
+              )}
+            </div>
+
+            {/* Inline status message (e.g. fewer entries than N) */}
+            {copyMessage && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`px-3 py-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${
+                  copyMessage.tone === 'warning'
+                    ? 'bg-[#FAEEDA] border-[#EF9F27]/40 text-[#633806]'
+                    : 'bg-[#E1F5EE] border-[#1D9E75]/35 text-[#085041]'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{copyMessage.text}</span>
+              </div>
+            )}
+
+            {/* Cancel & Copy Buttons */}
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (copyCloseTimerRef.current) {
+                    clearTimeout(copyCloseTimerRef.current);
+                    copyCloseTimerRef.current = null;
+                  }
+                  if (hasCopiedPartial) {
+                    onClose();
+                  } else {
+                    setCopyMessage(null);
+                    setStep('options');
+                  }
+                }}
+                className="flex-1 h-[46px] rounded-xl border border-[#1F5A4E]/30 bg-white hover:bg-gray-50 text-[#1F5A4E] font-bold text-sm transition-all cursor-pointer active:scale-[0.98]"
+              >
+                {hasCopiedPartial ? 'Done' : 'Cancel'}
+              </button>
+
+              <button
+                type="button"
+                disabled={!isCopyDaysValid || hasCopiedPartial}
+                onClick={handleConfirmCopy}
+                className="flex-1 h-[46px] rounded-xl bg-[#1F5A4E] hover:bg-[#16433a] text-white font-bold text-sm shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
+              >
+                <Copy className="w-4 h-4" />
+                <span>Copy</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

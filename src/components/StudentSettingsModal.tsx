@@ -48,53 +48,21 @@ interface StudentSettingsModalProps {
       visibleTabs?: StudentTopNavTab[];
       visibleLearnSections?: LearnSection[];
     }
-  ) => void;
+  ) => Promise<{ ok: boolean; error?: string }> | void;
 }
 
 interface NavTabItemConfig {
   id: StudentTopNavTab;
   title: string;
-  arabicTitle: string;
-  description: string;
   icon: React.FC<{ className?: string }>;
 }
 
 const ALL_NAV_TABS: NavTabItemConfig[] = [
-  {
-    id: 'homework',
-    title: 'Homework',
-    arabicTitle: 'الواجب اليومي',
-    description: 'Daily memorization, review, and extra tasks logging',
-    icon: Home,
-  },
-  {
-    id: 'reading',
-    title: 'Reading',
-    arabicTitle: 'القراءة والتلاوة',
-    description: 'Current Tilawa Surah, Ayah tracker & Mushaf reading',
-    icon: BookOpen,
-  },
-  {
-    id: 'progress',
-    title: 'Progress',
-    arabicTitle: 'التقدم والنجوم',
-    description: 'Weekly star ratings, evaluations, and progress charts',
-    icon: BarChart2,
-  },
-  {
-    id: 'videos',
-    title: 'Learn',
-    arabicTitle: 'التعلم والدروس',
-    description: 'Educational video library and Tajweed rules tracking',
-    icon: GraduationCap,
-  },
-  {
-    id: 'notes',
-    title: 'Notes',
-    arabicTitle: 'الملاحظات ونقاط التركيز',
-    description: 'Teacher guidance notes, focus points, and advice',
-    icon: Target,
-  },
+  { id: 'homework', title: 'Homework', icon: Home },
+  { id: 'reading', title: 'Reading', icon: BookOpen },
+  { id: 'progress', title: 'Progress', icon: BarChart2 },
+  { id: 'videos', title: 'Learn', icon: GraduationCap },
+  { id: 'notes', title: 'Notes', icon: Target },
 ];
 
 const DAY_ARABIC: Record<number, string> = {
@@ -155,6 +123,8 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
       : true;
   const [trackOnTime, setTrackOnTime] = useState<boolean>(initialTrackOnTime);
   const [showOnTime, setShowOnTime] = useState<boolean>(initialTrackOnTime);
+  const [trackSaveStatus, setTrackSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [trackSaveError, setTrackSaveError] = useState<string | null>(null);
   const [showFocusScore, setShowFocusScore] = useState<boolean>(student.showFocusScore || false);
   const [focusScore, setFocusScore] = useState<number>(student.focusScore || 95);
   const [visibleTabs, setVisibleTabs] = useState<StudentTopNavTab[]>(
@@ -167,6 +137,8 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
       ? student.visibleLearnSections
       : ['videos', 'tajweed']
   );
+  const [tabsSaveStatus, setTabsSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [tabsSaveError, setTabsSaveError] = useState<string | null>(null);
 
   // Dragging gesture state for direct touch/mouse repositioning
   const isDraggingRef = useRef<boolean>(false);
@@ -209,6 +181,13 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
     );
   }, [student]);
 
+  useEffect(() => {
+    setTrackSaveStatus('idle');
+    setTrackSaveError(null);
+    setTabsSaveStatus('idle');
+    setTabsSaveError(null);
+  }, [student.id]);
+
   // Attendance days local state
   const studentAttendanceDays = student.attendanceDays || [1, 5];
 
@@ -245,15 +224,43 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
-  // Preference Handlers with Autosave
-  const handleToggleTrackOnTime = (newValue: boolean) => {
+  // Preference Handlers with verified database save
+  const handleToggleTrackOnTime = async (newValue: boolean) => {
+    const prevValue = trackOnTime;
     setTrackOnTime(newValue);
     setShowOnTime(newValue);
-    if (onUpdateStudentPreferences) {
-      onUpdateStudentPreferences(student.id, {
+    setTrackSaveStatus('saving');
+    setTrackSaveError(null);
+
+    if (!onUpdateStudentPreferences) {
+      setTrackSaveStatus('error');
+      setTrackSaveError('Unable to save setting right now.');
+      setTrackOnTime(prevValue);
+      setShowOnTime(prevValue);
+      return;
+    }
+
+    try {
+      const result = await onUpdateStudentPreferences(student.id, {
         trackOnTime: newValue,
         showOnTime: newValue,
       });
+
+      if (result && !result.ok) {
+        setTrackOnTime(prevValue);
+        setShowOnTime(prevValue);
+        setTrackSaveStatus('error');
+        setTrackSaveError(result.error || 'Failed to save Track On Time to database.');
+        return;
+      }
+
+      setTrackSaveStatus('saved');
+      setTrackSaveError(null);
+    } catch (err: any) {
+      setTrackOnTime(prevValue);
+      setShowOnTime(prevValue);
+      setTrackSaveStatus('error');
+      setTrackSaveError(err?.message || 'Failed to save Track On Time to database.');
     }
   };
 
@@ -271,7 +278,51 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
     }
   };
 
-  const handleToggleTab = (tabId: StudentTopNavTab) => {
+  const saveVisibleTabsSelection = async (
+    nextTabs: StudentTopNavTab[],
+    nextLearnSections: LearnSection[],
+    prevTabs: StudentTopNavTab[],
+    prevLearnSections: LearnSection[]
+  ) => {
+    setVisibleTabs(nextTabs);
+    setVisibleLearnSections(nextLearnSections);
+    setTabsSaveStatus('saving');
+    setTabsSaveError(null);
+
+    if (!onUpdateStudentPreferences) {
+      setVisibleTabs(prevTabs);
+      setVisibleLearnSections(prevLearnSections);
+      setTabsSaveStatus('error');
+      setTabsSaveError('Unable to save setting right now.');
+      return;
+    }
+
+    try {
+      const result = await onUpdateStudentPreferences(student.id, {
+        visibleTabs: nextTabs,
+        visibleLearnSections: nextLearnSections,
+      });
+
+      if (result && !result.ok) {
+        setVisibleTabs(prevTabs);
+        setVisibleLearnSections(prevLearnSections);
+        setTabsSaveStatus('error');
+        setTabsSaveError(result.error || 'Failed to save visible tabs to database.');
+        return;
+      }
+
+      setTabsSaveStatus('saved');
+      setTabsSaveError(null);
+    } catch (err: any) {
+      setVisibleTabs(prevTabs);
+      setVisibleLearnSections(prevLearnSections);
+      setTabsSaveStatus('error');
+      setTabsSaveError(err?.message || 'Failed to save visible tabs to database.');
+    }
+  };
+
+  const handleToggleTab = async (tabId: StudentTopNavTab) => {
+    if (!isTeacherMode || tabsSaveStatus === 'saving') return;
     let updated: StudentTopNavTab[];
     if (visibleTabs.includes(tabId)) {
       // Keep at least 1 tab visible
@@ -282,13 +333,11 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
       const newSet = new Set([...visibleTabs, tabId]);
       updated = ALL_NAV_TABS.map((t) => t.id).filter((id) => newSet.has(id));
     }
-    setVisibleTabs(updated);
-    if (onUpdateStudentPreferences) {
-      onUpdateStudentPreferences(student.id, { visibleTabs: updated });
-    }
+    await saveVisibleTabsSelection(updated, visibleLearnSections, visibleTabs, visibleLearnSections);
   };
 
-  const handleToggleLearnSection = (sec: LearnSection) => {
+  const handleToggleLearnSection = async (sec: LearnSection) => {
+    if (!isTeacherMode || tabsSaveStatus === 'saving') return;
     let updated: LearnSection[];
     if (visibleLearnSections.includes(sec)) {
       // At least one stays on
@@ -299,18 +348,7 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
       const set = new Set([...visibleLearnSections, sec]);
       updated = order.filter((s) => set.has(s));
     }
-    setVisibleLearnSections(updated);
-    if (onUpdateStudentPreferences) {
-      onUpdateStudentPreferences(student.id, { visibleLearnSections: updated });
-    }
-  };
-
-  const handleSetAllTabs = (all: boolean) => {
-    const updated = all ? ALL_NAV_TABS.map((t) => t.id) : ['homework'];
-    setVisibleTabs(updated as StudentTopNavTab[]);
-    if (onUpdateStudentPreferences) {
-      onUpdateStudentPreferences(student.id, { visibleTabs: updated as StudentTopNavTab[] });
-    }
+    await saveVisibleTabsSelection(visibleTabs, updated, visibleTabs, visibleLearnSections);
   };
 
   // Client-side Image Compression via HTML5 Canvas
@@ -508,12 +546,32 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
               </div>
             </div>
 
-            {/* Right: Autosave status & Done button */}
+            {/* Right: Database save status & Done button */}
             <div className="flex items-center gap-2">
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#16A34A] bg-[#16A34A]/10 px-2.5 py-1 rounded-full">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Autosaved</span>
-              </span>
+              {(trackSaveStatus === 'saving' || tabsSaveStatus === 'saving') && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 bg-amber-100 px-2.5 py-1 rounded-full">
+                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                  <span>Saving...</span>
+                </span>
+              )}
+              {trackSaveStatus !== 'saving' &&
+                tabsSaveStatus !== 'saving' &&
+                (trackSaveStatus === 'error' || tabsSaveStatus === 'error') && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-red-700 bg-red-100 px-2.5 py-1 rounded-full">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    <span>Save failed</span>
+                  </span>
+                )}
+              {trackSaveStatus !== 'saving' &&
+                tabsSaveStatus !== 'saving' &&
+                trackSaveStatus !== 'error' &&
+                tabsSaveStatus !== 'error' &&
+                (trackSaveStatus === 'saved' || tabsSaveStatus === 'saved') && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#16A34A] bg-[#16A34A]/10 px-2.5 py-1 rounded-full">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Autosaved</span>
+                  </span>
+                )}
 
               <button
                 type="button"
@@ -699,156 +757,101 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
 
 
             {/* =========================================================================
-                Section 3: Top Navigation Menus Visibility Customization
+                Section 3: Visible tabs
                ========================================================================= */}
-            <section className="bg-white rounded-3xl border border-[#B8860B]/25 p-5 sm:p-7 shadow-xs space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#B8860B]/15 pb-4">
-                <div className="flex items-center gap-2.5 text-[#0E5C56]">
-                  <div className="w-8 h-8 rounded-xl bg-[#0E5C56]/10 flex items-center justify-center text-[#0E5C56]">
-                    <Sliders className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h2 className="text-sm sm:text-base font-bold text-[#1F2A3D]">
-                      Top Navigation Tabs Visibility (القوائم العلوية)
-                    </h2>
-                    <p className="text-xs text-[#5B6478]">
-                      Choose which top tabs are visible to this student (e.g. hide Islamic or Reading)
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 self-start sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => handleSetAllTabs(true)}
-                    className="text-xs font-bold text-[#0E5C56] hover:text-[#0A423E] py-1.5 px-3 rounded-lg bg-[#FAF6EE] border border-[#B8860B]/30 hover:bg-[#F3EAD3] transition-colors cursor-pointer"
-                  >
-                    Select All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const defaults: StudentTopNavTab[] = ['homework', 'reading', 'progress', 'videos', 'notes'];
-                      setVisibleTabs(defaults);
-                      if (onUpdateStudentPreferences) {
-                        onUpdateStudentPreferences(student.id, { visibleTabs: defaults });
-                      }
-                    }}
-                    className="text-xs font-bold text-[#5B6478] hover:text-[#0E5C56] py-1.5 px-3 rounded-lg bg-gray-100 hover:bg-gray-200 transition-colors cursor-pointer"
-                  >
-                    Default
-                  </button>
-                </div>
+            <section className="bg-white rounded-3xl border border-[#B8860B]/25 px-5 sm:px-6 pt-5 pb-2 shadow-xs">
+              <div className="flex items-center justify-between pb-3.5">
+                <h2 className="text-[15px] sm:text-base font-bold text-[#1F2A3D]">
+                  Visible tabs
+                </h2>
+                <span className="text-xs sm:text-[13px] font-medium text-[#5B6478]">
+                  {visibleTabs.length} of {ALL_NAV_TABS.length}
+                </span>
               </div>
 
-              {/* 5 Tabs Cards Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="divide-y divide-gray-100 border-t border-gray-100">
                 {ALL_NAV_TABS.map((tab) => {
                   const isVisible = visibleTabs.includes(tab.id);
                   const Icon = tab.icon;
+                  const canInteract = isTeacherMode && tabsSaveStatus !== 'saving';
 
                   return (
-                    <div
-                      key={tab.id}
-                      className={`rounded-2xl border transition-all select-none overflow-hidden ${
-                        isVisible
-                          ? 'bg-[#FAF6EE] border-[#0E5C56]/40 shadow-xs'
-                          : 'bg-gray-50/70 border-gray-200 opacity-60 hover:opacity-85'
-                      }`}
-                    >
-                      <div
+                    <div key={tab.id}>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isVisible}
+                        disabled={!canInteract}
                         onClick={() => handleToggleTab(tab.id)}
-                        className="p-3.5 sm:p-4 cursor-pointer flex items-start justify-between gap-3"
+                        className={`w-full flex items-center justify-between py-3.5 text-left transition-opacity select-none ${
+                          canInteract ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
+                        }`}
                       >
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                              isVisible ? 'bg-[#0E5C56] text-white shadow-2xs' : 'bg-gray-200 text-gray-500'
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <Icon
+                            className={`w-[18px] h-[18px] shrink-0 stroke-[1.9] ${
+                              isVisible ? 'text-[#1F2A3D]' : 'text-[#9AA2B1]'
+                            }`}
+                          />
+                          <span
+                            className={`text-[15px] font-medium truncate ${
+                              isVisible ? 'text-[#1F2A3D]' : 'text-[#8C95A6]'
                             }`}
                           >
-                            <Icon className="w-4.5 h-4.5" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-xs sm:text-sm font-bold text-[#1F2A3D]">
-                                {tab.title}
-                              </span>
-                              <span className="text-[11px] font-semibold text-[#0E5C56]" dir="rtl">
-                                {tab.arabicTitle}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-[#5B6478] leading-snug line-clamp-2 mt-0.5">
-                              {tab.description}
-                            </p>
-                          </div>
+                            {tab.title}
+                          </span>
                         </div>
 
-                        {/* Custom Checkbox/Toggle */}
-                        <div
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-1 transition-colors ${
+                        <span
+                          className={`w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0 transition-colors ${
                             isVisible
-                              ? 'bg-[#0E5C56] border-[#0E5C56] text-white'
-                              : 'bg-white border-gray-300'
+                              ? 'bg-[#0F6E56] text-white'
+                              : 'bg-white border-[1.75px] border-gray-300'
                           }`}
                         >
                           {isVisible && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                        </div>
-                      </div>
+                        </span>
+                      </button>
 
-                      {/* Sub-sections controls specifically under Learn (videos) tab when visible */}
                       {tab.id === 'videos' && isVisible && (
-                        <div className="px-3.5 pb-3 pt-1 border-t border-[#0E5C56]/15 bg-white/60 space-y-2">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#0E5C56]">
-                            Sections (أقسام التعلم)
-                          </span>
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            {/* Islamic switch (section id: videos) */}
-                            <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-xl border border-[#E4DCC8] flex-1">
-                              <span className="text-[11px] font-semibold text-[#1F2A3D]">Islamic</span>
+                        <div className="pb-2">
+                          {[
+                            { id: 'videos' as LearnSection, label: 'Islamic' },
+                            { id: 'tajweed' as LearnSection, label: 'Tajweed' },
+                          ].map((sub) => {
+                            const isSubVisible = visibleLearnSections.includes(sub.id);
+                            return (
                               <button
+                                key={sub.id}
                                 type="button"
                                 role="switch"
-                                aria-label="Islamic section"
-                                aria-checked={visibleLearnSections.includes('videos')}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleLearnSection('videos');
-                                }}
-                                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                                  visibleLearnSections.includes('videos') ? 'bg-[#0F6E56]' : 'bg-gray-300'
+                                aria-label={sub.label}
+                                aria-checked={isSubVisible}
+                                disabled={!canInteract}
+                                onClick={() => handleToggleLearnSection(sub.id)}
+                                className={`w-full flex items-center justify-between py-2.5 pl-[32px] text-left transition-opacity select-none ${
+                                  canInteract ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
                                 }`}
                               >
                                 <span
-                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                                    visibleLearnSections.includes('videos') ? 'translate-x-4' : 'translate-x-0'
+                                  className={`text-[14px] font-normal ${
+                                    isSubVisible ? 'text-[#5B6478]' : 'text-[#9AA2B1]'
                                   }`}
-                                />
-                              </button>
-                            </div>
-
-                            {/* Tajweed switch */}
-                            <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-xl border border-[#E4DCC8] flex-1">
-                              <span className="text-[11px] font-semibold text-[#1F2A3D]">Tajweed</span>
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={visibleLearnSections.includes('tajweed')}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleLearnSection('tajweed');
-                                }}
-                                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                                  visibleLearnSections.includes('tajweed') ? 'bg-[#0F6E56]' : 'bg-gray-300'
-                                }`}
-                              >
+                                >
+                                  {sub.label}
+                                </span>
                                 <span
-                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                                    visibleLearnSections.includes('tajweed') ? 'translate-x-4' : 'translate-x-0'
+                                  className={`w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0 transition-colors ${
+                                    isSubVisible
+                                      ? 'bg-[#0F6E56] text-white'
+                                      : 'bg-white border-[1.75px] border-gray-300'
                                   }`}
-                                />
+                                >
+                                  {isSubVisible && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                                </span>
                               </button>
-                            </div>
-                          </div>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -856,12 +859,12 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
                 })}
               </div>
 
-              <div className="p-3 bg-[#FAF6EE] border border-[#B8860B]/20 rounded-xl text-xs text-[#5B6478] flex items-center justify-between">
-                <span>Active Visible Tabs:</span>
-                <span className="font-bold text-[#0E5C56]">
-                  {visibleTabs.length} of {ALL_NAV_TABS.length} enabled
-                </span>
-              </div>
+              {tabsSaveStatus === 'error' && tabsSaveError && (
+                <div className="mb-3 mt-1 flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-medium">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                  <span>{tabsSaveError}</span>
+                </div>
+              )}
             </section>
 
             {/* =========================================================================
@@ -992,10 +995,12 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
                   role="switch"
                   aria-checked={trackOnTime}
                   aria-label="Track On Time"
-                  disabled={!isTeacherMode}
+                  disabled={!isTeacherMode || trackSaveStatus === 'saving'}
                   onClick={() => isTeacherMode && handleToggleTrackOnTime(!trackOnTime)}
                   className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                    isTeacherMode ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
+                    isTeacherMode && trackSaveStatus !== 'saving'
+                      ? 'cursor-pointer'
+                      : 'cursor-not-allowed opacity-60'
                   } ${trackOnTime ? 'bg-[#0E5C56]' : 'bg-gray-300'}`}
                 >
                   <span
@@ -1005,6 +1010,12 @@ export const StudentSettingsModal: React.FC<StudentSettingsModalProps> = ({
                   />
                 </button>
               </div>
+              {trackSaveStatus === 'error' && trackSaveError && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-medium">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                  <span>{trackSaveError}</span>
+                </div>
+              )}
             </section>
 
             {/* =========================================================================

@@ -1,5 +1,5 @@
 import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase';
-import { Family, Student, Entry, SurahMemorizationStatus, ManualWeeklyStars, GradeValue, VideoLesson, TajweedTopic } from '../types';
+import { Family, Student, Entry, SurahMemorizationStatus, ManualWeeklyStars, GradeValue, VideoLesson, TajweedTopic, StudentTopNavTab, LearnSection } from '../types';
 import { getInitialData } from '../data/seedData';
 import { normalizeQuranHomeworkText, QURAN_SURAHS } from '../data/quranSurahs';
 
@@ -11,6 +11,7 @@ export interface SupabaseHomeworkRow {
   hifz_grade: number | null;
   murajaa_text: string | null;
   murajaa_grade: number | null;
+  extra_text?: string | null;
   on_time_score?: number | null;
   created_at?: string;
 }
@@ -36,7 +37,108 @@ export interface SupabaseStudentRow {
   surah_ratings?: Record<number, SurahMemorizationStatus> | null;
   manual_weekly_stars?: ManualWeeklyStars[] | null;
   motivational_message?: string | null;
+  visible_tabs?: unknown;
   created_at?: string;
+}
+
+const VALID_NAV_TABS: StudentTopNavTab[] = ['homework', 'reading', 'progress', 'videos', 'notes'];
+const DEFAULT_LEARN_SECTIONS: LearnSection[] = ['videos', 'tajweed'];
+
+function parseVisibleTabsColumn(raw: unknown): {
+  visibleTabs?: StudentTopNavTab[];
+  visibleLearnSections?: LearnSection[];
+} {
+  if (raw === null || raw === undefined) return {};
+
+  // Handle object format if stored as jsonb object
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as { tabs?: unknown; learnSections?: unknown; learn_sections?: unknown };
+    const tabsRes = parseVisibleTabsColumn(obj.tabs);
+    const rawLearn = Array.isArray(obj.learnSections)
+      ? obj.learnSections
+      : Array.isArray(obj.learn_sections)
+      ? obj.learn_sections
+      : null;
+    if (rawLearn) {
+      const learnSet = new Set<LearnSection>();
+      rawLearn.forEach((item) => {
+        const s = String(item).trim().toLowerCase();
+        if (s === 'videos' || s === 'islamic' || s === 'learn:videos' || s === 'learn:islamic') learnSet.add('videos');
+        if (s === 'tajweed' || s === 'learn:tajweed') learnSet.add('tajweed');
+      });
+      const learnOrder = DEFAULT_LEARN_SECTIONS.filter((sec) => learnSet.has(sec));
+      return {
+        visibleTabs: tabsRes.visibleTabs,
+        visibleLearnSections: learnOrder.length > 0 ? learnOrder : undefined,
+      };
+    }
+    return tabsRes;
+  }
+
+  let items: unknown[] | null = null;
+  if (Array.isArray(raw)) {
+    items = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return {};
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object') {
+        return parseVisibleTabsColumn(parsed);
+      }
+    } catch {
+      items = trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+  }
+
+  if (!items || items.length === 0) return {};
+
+  const tabSet = new Set<StudentTopNavTab>();
+  const learnSet = new Set<LearnSection>();
+  let hasLearnMarkers = false;
+
+  items.forEach((entry) => {
+    const s = String(entry).trim().toLowerCase();
+    if (s === 'homework' || s === 'reading' || s === 'progress' || s === 'notes') {
+      tabSet.add(s);
+    } else if (s === 'videos' || s === 'learn') {
+      tabSet.add('videos');
+    } else if (s === 'learn:islamic' || s === 'learn:videos' || s === 'islamic') {
+      hasLearnMarkers = true;
+      learnSet.add('videos');
+    } else if (s === 'learn:tajweed' || s === 'tajweed') {
+      hasLearnMarkers = true;
+      learnSet.add('tajweed');
+    }
+  });
+
+  const visibleTabs = VALID_NAV_TABS.filter((id) => tabSet.has(id));
+  const visibleLearnSections = hasLearnMarkers
+    ? DEFAULT_LEARN_SECTIONS.filter((sec) => learnSet.has(sec))
+    : undefined;
+
+  return {
+    visibleTabs: visibleTabs.length > 0 ? visibleTabs : undefined,
+    visibleLearnSections:
+      visibleLearnSections && visibleLearnSections.length > 0 ? visibleLearnSections : undefined,
+  };
+}
+
+function serializeVisibleTabsColumn(
+  visibleTabs: StudentTopNavTab[],
+  visibleLearnSections: LearnSection[]
+): string[] {
+  const orderedTabs = VALID_NAV_TABS.filter((id) => visibleTabs.includes(id));
+  const result: string[] = [...(orderedTabs.length > 0 ? orderedTabs : VALID_NAV_TABS)];
+  const sections =
+    visibleLearnSections && visibleLearnSections.length > 0
+      ? visibleLearnSections
+      : DEFAULT_LEARN_SECTIONS;
+
+  if (sections.includes('videos')) result.push('learn:islamic');
+  if (sections.includes('tajweed')) result.push('learn:tajweed');
+
+  return result;
 }
 
 export interface SupabaseFamilyRow {
@@ -125,6 +227,7 @@ export async function fetchAllDataFromSupabase(): Promise<{
       if (!entriesByStudentId[targetKey]) {
         entriesByStudentId[targetKey] = [];
       }
+      const extraText = row.extra_text ? normalizeQuranHomeworkText(row.extra_text).trim() : '';
       entriesByStudentId[targetKey].push({
         id: row.id,
         date: row.date,
@@ -132,6 +235,8 @@ export async function fetchAllDataFromSupabase(): Promise<{
         hifzGrade: row.hifz_grade as GradeValue | null,
         murajaaText: normalizeQuranHomeworkText(row.murajaa_text || ''),
         murajaaGrade: row.murajaa_grade as GradeValue | null,
+        thirdText: extraText || undefined,
+        homeworkCount: extraText ? 3 : undefined,
         onTimeScore: row.on_time_score ?? null,
       });
     });
@@ -265,18 +370,17 @@ export async function fetchAllDataFromSupabase(): Promise<{
           return Array.from(combinedMap.values());
         })(),
         entries: studentEntries,
-        trackOnTime: (stRow as any).track_on_time !== undefined
-          ? Boolean((stRow as any).track_on_time)
-          : (stRow as any).show_on_time !== undefined
-          ? Boolean((stRow as any).show_on_time)
-          : true,
-        showOnTime: (stRow as any).track_on_time !== undefined
-          ? Boolean((stRow as any).track_on_time)
-          : (stRow as any).show_on_time !== undefined
-          ? Boolean((stRow as any).show_on_time)
-          : true,
+        trackOnTime:
+          (stRow as any).track_on_time !== null && (stRow as any).track_on_time !== undefined
+            ? Boolean((stRow as any).track_on_time)
+            : true,
+        showOnTime:
+          (stRow as any).track_on_time !== null && (stRow as any).track_on_time !== undefined
+            ? Boolean((stRow as any).track_on_time)
+            : true,
         videoOfDayId: (stRow as any).video_of_day_id || undefined,
         videoOfDayDate: (stRow as any).video_of_day_date || undefined,
+        ...parseVisibleTabsColumn((stRow as any).visible_tabs),
       };
     });
 
@@ -362,6 +466,7 @@ export async function seedInitialDataToSupabase(): Promise<boolean> {
           hifz_grade: e.hifzGrade,
           murajaa_text: e.murajaaText,
           murajaa_grade: e.murajaaGrade,
+          extra_text: e.thirdText && e.thirdText.trim() ? normalizeQuranHomeworkText(e.thirdText) : null,
           on_time_score: e.onTimeScore ?? null,
         });
       });
@@ -372,9 +477,15 @@ export async function seedInitialDataToSupabase(): Promise<boolean> {
         .from('homework_entries')
         .upsert(entriesToInsert, { onConflict: 'id' });
 
-      // If on_time_score column does not exist yet, fallback gracefully
-      if (entriesErr && entriesErr.message?.includes('on_time_score')) {
-        const strippedEntries = entriesToInsert.map(({ on_time_score, ...rest }) => rest);
+      // Fallback gracefully if optional columns do not exist yet
+      if (entriesErr && (entriesErr.message?.includes('on_time_score') || entriesErr.message?.includes('extra_text'))) {
+        const missingOnTime = entriesErr.message.includes('on_time_score');
+        const missingExtra = entriesErr.message.includes('extra_text');
+        const strippedEntries = entriesToInsert.map(({ on_time_score, extra_text, ...rest }) => ({
+          ...rest,
+          ...(missingOnTime ? {} : { on_time_score }),
+          ...(missingExtra ? {} : { extra_text }),
+        }));
         const retry = await client
           .from('homework_entries')
           .upsert(strippedEntries, { onConflict: 'id' });
@@ -454,7 +565,12 @@ export async function syncAllLocalDataToSupabase(data: {
       memorization_focus: s.memorizationFocus || null,
       motivational_message: s.motivationalMessage || null,
       track_on_time: s.trackOnTime ?? s.showOnTime ?? true,
-      show_on_time: s.trackOnTime ?? s.showOnTime ?? true,
+      visible_tabs: serializeVisibleTabsColumn(
+        s.visibleTabs && s.visibleTabs.length > 0 ? s.visibleTabs : VALID_NAV_TABS,
+        s.visibleLearnSections && s.visibleLearnSections.length > 0
+          ? s.visibleLearnSections
+          : DEFAULT_LEARN_SECTIONS
+      ),
     }));
 
     if (studentsToInsert.length > 0) {
@@ -480,6 +596,7 @@ export async function syncAllLocalDataToSupabase(data: {
           hifz_grade: e.hifzGrade,
           murajaa_text: e.murajaaText,
           murajaa_grade: e.murajaaGrade,
+          extra_text: e.thirdText && e.thirdText.trim() ? normalizeQuranHomeworkText(e.thirdText) : null,
           on_time_score: e.onTimeScore ?? null,
         });
       });
@@ -494,8 +611,14 @@ export async function syncAllLocalDataToSupabase(data: {
           .from('homework_entries')
           .upsert(batch, { onConflict: 'id' });
 
-        if (entriesErr && entriesErr.message?.includes('on_time_score')) {
-          const strippedBatch = batch.map(({ on_time_score, ...rest }) => rest);
+        if (entriesErr && (entriesErr.message?.includes('on_time_score') || entriesErr.message?.includes('extra_text'))) {
+          const missingOnTime = entriesErr.message.includes('on_time_score');
+          const missingExtra = entriesErr.message.includes('extra_text');
+          const strippedBatch = batch.map(({ on_time_score, extra_text, ...rest }) => ({
+            ...rest,
+            ...(missingOnTime ? {} : { on_time_score }),
+            ...(missingExtra ? {} : { extra_text }),
+          }));
           const retry = await client
             .from('homework_entries')
             .upsert(strippedBatch, { onConflict: 'id' });
@@ -547,6 +670,10 @@ export async function upsertEntryInSupabase(studentId: string, entry: Entry): Pr
       hifz_grade: entry.hifzGrade,
       murajaa_text: entry.murajaaText,
       murajaa_grade: entry.murajaaGrade,
+      extra_text:
+        entry.thirdText && entry.thirdText.trim()
+          ? normalizeQuranHomeworkText(entry.thirdText)
+          : null,
     };
 
     if (entry.onTimeScore !== undefined) {
@@ -557,9 +684,14 @@ export async function upsertEntryInSupabase(studentId: string, entry: Entry): Pr
       .from('homework_entries')
       .upsert(payload, { onConflict: 'id' });
 
-    // Fallback gracefully if database does not have on_time_score column
-    if (error && error.message?.includes('on_time_score')) {
-      delete payload.on_time_score;
+    // Fallback gracefully if optional columns do not exist yet
+    if (error && (error.message?.includes('on_time_score') || error.message?.includes('extra_text'))) {
+      if (error.message.includes('on_time_score')) {
+        delete payload.on_time_score;
+      }
+      if (error.message.includes('extra_text')) {
+        delete payload.extra_text;
+      }
       const retry = await client
         .from('homework_entries')
         .upsert(payload, { onConflict: 'id' });
@@ -1304,44 +1436,77 @@ export async function deleteTajweedLessonFromSupabase(lessonId: string): Promise
 }
 
 /**
- * Update student trackOnTime setting in Supabase
+ * Update student track_on_time setting in Supabase and confirm the row updated
  */
 export async function updateStudentTrackOnTimeInSupabase(
   studentId: string,
   trackOnTime: boolean
-): Promise<boolean> {
+): Promise<{ ok: boolean; error?: string }> {
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client) {
+    return { ok: false, error: 'Database is not connected.' };
+  }
 
   try {
-    const { error } = await client
+    const { data, error } = await client
       .from('students')
-      .update({
-        track_on_time: trackOnTime,
-        show_on_time: trackOnTime,
-      })
-      .eq('id', studentId);
+      .update({ track_on_time: trackOnTime })
+      .eq('id', studentId)
+      .select('id, track_on_time');
 
     if (error) {
-      if (error.message?.includes('show_on_time')) {
-        await client
-          .from('students')
-          .update({ track_on_time: trackOnTime })
-          .eq('id', studentId);
-      } else if (error.message?.includes('track_on_time')) {
-        await client
-          .from('students')
-          .update({ show_on_time: trackOnTime })
-          .eq('id', studentId);
-      } else {
-        console.warn('Supabase update track_on_time notice:', error.message);
-        return false;
-      }
+      console.error('Supabase update track_on_time error:', error.message);
+      return { ok: false, error: error.message };
     }
-    return true;
-  } catch (err) {
-    console.warn('Error updating trackOnTime in Supabase:', err);
-    return false;
+
+    if (!data || data.length === 0) {
+      return { ok: false, error: 'No matching student row was updated.' };
+    }
+
+    return { ok: true };
+  } catch (err: any) {
+    const message = err?.message || 'Failed to save Track On Time setting.';
+    console.error('Error updating trackOnTime in Supabase:', err);
+    return { ok: false, error: message };
+  }
+}
+
+/**
+ * Update student visible_tabs (and Learn sub-sections) in Supabase and confirm the row updated
+ */
+export async function updateStudentVisibleTabsInSupabase(
+  studentId: string,
+  visibleTabs: StudentTopNavTab[],
+  visibleLearnSections: LearnSection[]
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: 'Database is not connected.' };
+  }
+
+  const payload = serializeVisibleTabsColumn(visibleTabs, visibleLearnSections);
+
+  try {
+    const { data, error } = await client
+      .from('students')
+      .update({ visible_tabs: payload })
+      .eq('id', studentId)
+      .select('id, visible_tabs');
+
+    if (error) {
+      console.error('Supabase update visible_tabs error:', error.message);
+      return { ok: false, error: error.message };
+    }
+
+    if (!data || data.length === 0) {
+      return { ok: false, error: 'No matching student row was updated.' };
+    }
+
+    return { ok: true };
+  } catch (err: any) {
+    const message = err?.message || 'Failed to save visible tabs to database.';
+    console.error('Error updating visible_tabs in Supabase:', err);
+    return { ok: false, error: message };
   }
 }
 

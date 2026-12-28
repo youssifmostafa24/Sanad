@@ -114,7 +114,7 @@ export const GradeBadge: React.FC<GradeBadgeProps> = ({
 
   const buttonClasses = isEditorSize
     ? `h-[52px] min-w-[64px] px-3 inline-flex items-center justify-center gap-1.5 rounded-[12px] text-xs sm:text-sm font-bold ${bgClass} ${style.text} border ${borderClass} shadow-2xs whitespace-nowrap select-none cursor-pointer active:scale-95 transition-all hover:border-[#156E67]`
-    : `h-[26px] sm:h-[30px] md:h-[34px] px-2.5 sm:px-3 md:px-3.5 inline-flex items-center justify-center gap-1 sm:gap-1.5 rounded-full text-xs sm:text-[13px] md:text-sm font-bold ${style.bg} ${style.text} border ${style.border} shadow-2xs whitespace-nowrap select-none cursor-pointer active:scale-95 transition-transform`;
+    : `w-[66px] sm:w-[78px] md:w-[84px] h-[26px] sm:h-[30px] md:h-[34px] px-1 inline-flex items-center justify-center gap-0.5 sm:gap-1 rounded-full text-[11.5px] sm:text-[13px] md:text-sm font-bold ${style.bg} ${style.text} border ${style.border} shadow-2xs whitespace-nowrap select-none cursor-pointer active:scale-95 transition-transform`;
 
   // Calculate coordinates for the popup
   const updatePosition = () => {

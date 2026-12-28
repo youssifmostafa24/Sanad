@@ -425,6 +425,13 @@ export function parseHomeworkDisplay(text: string): ParsedHomeworkDisplay | null
           isFullSurah: false,
         };
       }
+      if (min > 1 && max >= surah.ayahCount) {
+        return {
+          surahName: surah.arabicName,
+          ayahRange: `${min}-End`,
+          isFullSurah: false,
+        };
+      }
       return {
         surahName: surah.arabicName,
         ayahRange: `${min}-${max}`,
@@ -434,8 +441,8 @@ export function parseHomeworkDisplay(text: string): ParsedHomeworkDisplay | null
   }
 
   // Helper to format numeric range in ascending order: strictly min-max without parentheses
-  const formatRangePart = (rawPart: string): string => {
-    let p = convertEasternNumerals(rawPart).replace(/[()]/g, '').trim();
+  const formatRangePart = (rawPart: string, surah?: QuranSurah): string => {
+    const p = convertEasternNumerals(rawPart).replace(/[()]/g, '').trim();
     if (
       /^[1١]\s*[-–—⬅←]\s*end$/i.test(p) ||
       /^end\s*[-–—⬅←]\s*[1١]$/i.test(p) ||
@@ -444,6 +451,12 @@ export function parseHomeworkDisplay(text: string): ParsedHomeworkDisplay | null
     ) {
       return 'كاملة';
     }
+    const endRangeMatch = p.match(/^([0-9]+)\s*[-–—⬅←]\s*end$/i) || p.match(/^end\s*[-–—⬅←]\s*([0-9]+)$/i);
+    if (endRangeMatch) {
+      const startNum = parseInt(endRangeMatch[1], 10);
+      if (startNum === 1) return 'كاملة';
+      return `${startNum}-End`;
+    }
     const numMatch = p.match(/^([0-9]+)\s*(?:[-–—⬅←]|الى|إلى|الي|لـ|ل|حتى|حتي)\s*([0-9]+)$/);
     if (numMatch) {
       const n1 = parseInt(numMatch[1], 10);
@@ -451,6 +464,10 @@ export function parseHomeworkDisplay(text: string): ParsedHomeworkDisplay | null
       if (n1 !== n2) {
         const min = Math.min(n1, n2);
         const max = Math.max(n1, n2);
+        if (surah) {
+          if (min === 1 && max >= surah.ayahCount) return 'كاملة';
+          if (min > 1 && max >= surah.ayahCount) return `${min}-End`;
+        }
         return `${min}-${max}`;
       }
     }
@@ -461,9 +478,9 @@ export function parseHomeworkDisplay(text: string): ParsedHomeworkDisplay | null
   const m1 = clean.match(/^([^\d()]+?)\s*\(\s*(.+?)\s*\)$/);
   if (m1) {
     const part1 = m1[1].replace(/[()]/g, '').trim();
-    let part2 = m1[2].trim();
-    const formatted = formatRangePart(part2);
+    const part2 = m1[2].trim();
     const surah = findSurah(part1);
+    const formatted = formatRangePart(part2, surah);
     return {
       surahName: surah ? surah.arabicName : part1,
       ayahRange: formatted,
@@ -474,10 +491,10 @@ export function parseHomeworkDisplay(text: string): ParsedHomeworkDisplay | null
   // Case 2: ( range ) followed by Surah e.g. "( كاملة ) الكهف" or "( 10–1 ) الكهف"
   const m2 = clean.match(/^\(\s*(.+?)\s*\)\s*([^\d()]+)$/);
   if (m2) {
-    let part1 = m2[1].trim();
+    const part1 = m2[1].trim();
     const part2 = m2[2].replace(/[()]/g, '').trim();
-    const formatted = formatRangePart(part1);
     const surah = findSurah(part2);
+    const formatted = formatRangePart(part1, surah);
     return {
       surahName: surah ? surah.arabicName : part2,
       ayahRange: formatted,
@@ -489,8 +506,8 @@ export function parseHomeworkDisplay(text: string): ParsedHomeworkDisplay | null
   const m3 = clean.match(/^([^\d()]+?)\s+([0-9]+(?:\s*[-–—⬅←]\s*(?:[0-9]+|end))?|end(?:[-–—⬅←][0-9]+)?|كامل[ةه]|full(?:\s*surah)?)$/i);
   if (m3) {
     const part1 = m3[1].replace(/[()]/g, '').trim();
-    const part2 = formatRangePart(m3[2].trim());
     const surah = findSurah(part1);
+    const part2 = formatRangePart(m3[2].trim(), surah);
     return {
       surahName: surah ? surah.arabicName : part1,
       ayahRange: part2,
@@ -501,9 +518,9 @@ export function parseHomeworkDisplay(text: string): ParsedHomeworkDisplay | null
   // Case 4: Numbers / keywords followed by Surah without parentheses e.g. "10–1 الكهف", "كاملة الكهف"
   const m4 = clean.match(/^([0-9]+(?:\s*[-–—⬅←]\s*(?:[0-9]+|end))?|end(?:[-–—⬅←][0-9]+)?|كامل[ةه]|full(?:\s*surah)?)\s+([^\d()]+)$/i);
   if (m4) {
-    const part1 = formatRangePart(m4[1].trim());
     const part2 = m4[2].replace(/[()]/g, '').trim();
     const surah = findSurah(part2);
+    const part1 = formatRangePart(m4[1].trim(), surah);
     return {
       surahName: surah ? surah.arabicName : part2,
       ayahRange: part1,

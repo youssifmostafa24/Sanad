@@ -7,8 +7,6 @@ import {
   Edit3,
   ChevronDown,
   ArrowRight,
-  ChevronLeft,
-  ChevronRight,
 } from 'lucide-react';
 import {
   QURAN_SURAHS,
@@ -21,7 +19,7 @@ import {
   normalizeArabicName,
 } from '../data/quranSurahs';
 import { SurahMemorizationStatus, GradeValue } from '../types';
-import { GradeBadge } from './GradeBadge';
+import { getGradeBadgeStyle } from './GradeBadge';
 
 interface InlineHomeworkEditorProps {
   taskTitle: string;
@@ -60,9 +58,8 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
   onUpdateSurahStatus,
   isTeacherMode = false,
   currentTaskType,
-  onSelectTaskType,
 }) => {
-  const [activeTaskType, setActiveTaskType] = useState<'hifz' | 'murajaa' | 'third'>(() => {
+  const activeTaskType: 'hifz' | 'murajaa' | 'third' = (() => {
     if (currentTaskType) return currentTaskType;
     const lower = (taskTitle || '').toLowerCase();
     if (lower.includes('read') || lower.includes('home') || lower.includes('3rd') || taskTitle.includes('قراءة')) {
@@ -72,7 +69,7 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
       return 'murajaa';
     }
     return 'hifz';
-  });
+  })();
   const [isFreeWriting, setIsFreeWriting] = useState<boolean>(false);
   const [freeText, setFreeText] = useState<string>('');
   const [selectedSurahNumber, setSelectedSurahNumber] = useState<number>(56);
@@ -100,6 +97,8 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
   const statusTriggerRef = useRef<HTMLButtonElement>(null);
   const fromTriggerRef = useRef<HTMLButtonElement>(null);
   const toTriggerRef = useRef<HTMLButtonElement>(null);
+  const gradeSliderRef = useRef<HTMLDivElement>(null);
+  const isDraggingGradeRef = useRef<boolean>(false);
 
   // Refs for dropdown scrolling
   const surahListRef = useRef<HTMLDivElement>(null);
@@ -136,9 +135,11 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
     const parsed = parseQuranHomework(initialText);
     if (parsed) {
       const validSurahNum = Math.max(1, Math.min(114, parsed.surahNumber));
+      const minAyah = Math.min(parsed.fromAyah, parsed.toAyah);
+      const maxAyah = Math.max(parsed.fromAyah, parsed.toAyah);
       setSelectedSurahNumber(validSurahNum);
-      setFromAyah(parsed.fromAyah);
-      setToAyah(parsed.toAyah);
+      setFromAyah(minAyah);
+      setToAyah(maxAyah);
       setFreeText(initialText);
       setIsFreeWriting(false);
     } else if (initialText && initialText.trim()) {
@@ -281,11 +282,30 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
   const updateDropdownCoords = (type: 'surah' | 'status' | 'from' | 'to') => {
     let trigger: HTMLElement | null = null;
     let minWidth = 96;
-    const dropdownHeight = 288;
+    const dropdownHeight = type === 'surah' ? Math.min(350, window.innerHeight - 96) : 288;
 
     if (type === 'surah') {
       trigger = surahTriggerRef.current;
-      minWidth = 220;
+      const dialogRect = dialogRef.current?.getBoundingClientRect();
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const viewportHeight = window.innerHeight;
+      const viewportWidth = window.innerWidth;
+      const targetWidth = Math.min(
+        viewportWidth - 16,
+        Math.max(dialogRect ? dialogRect.width - 8 : 340, 320)
+      );
+      const left = dialogRect
+        ? Math.max(8, Math.min(viewportWidth - targetWidth - 8, dialogRect.left + (dialogRect.width - targetWidth) / 2))
+        : Math.max(8, (viewportWidth - targetWidth) / 2);
+      const spaceBelow = viewportHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      const openUpwards = spaceBelow < 260 && spaceAbove > spaceBelow;
+      const top = openUpwards
+        ? Math.max(8, rect.top - dropdownHeight - 6)
+        : Math.min(viewportHeight - dropdownHeight - 8, rect.bottom + 6);
+      setDropdownCoords({ top, left, width: targetWidth, openUpwards });
+      return;
     } else if (type === 'status') {
       trigger = statusTriggerRef.current;
       minWidth = 180;
@@ -343,14 +363,21 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
     };
   }, [openDropdown]);
 
-  // Scroll dropdown list so CURRENT item is the first visible row
+  // Scroll dropdown list so current surah is centered (showing ~7 before and ~7 after in 3-col grid),
+  // and from/to lists scroll current item cleanly into view.
   useEffect(() => {
     if (openDropdown === 'surah') {
       requestAnimationFrame(() => {
         if (currentSurahItemRef.current && surahListRef.current) {
           const container = surahListRef.current;
           const item = currentSurahItemRef.current;
-          container.scrollTop = item.offsetTop - container.offsetTop;
+          const containerRect = container.getBoundingClientRect();
+          const itemRect = item.getBoundingClientRect();
+          const itemTopInContainer = (itemRect.top - containerRect.top) + container.scrollTop;
+          container.scrollTop = Math.max(
+            0,
+            itemTopInContainer - container.clientHeight / 2 + itemRect.height / 2
+          );
         }
       });
     } else if (openDropdown === 'from') {
@@ -358,7 +385,10 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
         if (currentFromItemRef.current && fromListRef.current) {
           const container = fromListRef.current;
           const item = currentFromItemRef.current;
-          container.scrollTop = item.offsetTop - container.offsetTop;
+          const containerRect = container.getBoundingClientRect();
+          const itemRect = item.getBoundingClientRect();
+          const itemTopInContainer = (itemRect.top - containerRect.top) + container.scrollTop;
+          container.scrollTop = Math.max(0, itemTopInContainer - container.clientHeight / 2 + itemRect.height / 2);
         }
       });
     } else if (openDropdown === 'to') {
@@ -366,7 +396,10 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
         if (currentToItemRef.current && toListRef.current) {
           const container = toListRef.current;
           const item = currentToItemRef.current;
-          container.scrollTop = item.offsetTop - container.offsetTop;
+          const containerRect = container.getBoundingClientRect();
+          const itemRect = item.getBoundingClientRect();
+          const itemTopInContainer = (itemRect.top - containerRect.top) + container.scrollTop;
+          container.scrollTop = Math.max(0, itemTopInContainer - container.clientHeight / 2 + itemRect.height / 2);
         }
       });
     }
@@ -520,18 +553,9 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
 
   const isFullSurah = fromAyah === 1 && toAyah === currentSurah.ayahCount;
 
-  const prevSurah =
-    selectedSurahNumber > 1
-      ? QURAN_SURAHS.find((s) => s.number === selectedSurahNumber - 1)
-      : null;
-
-  const nextSurah =
-    selectedSurahNumber < 114
-      ? QURAN_SURAHS.find((s) => s.number === selectedSurahNumber + 1)
-      : null;
-
   // Action: Grade change
   const handleGradeChange = (newGrade: GradeValue | null) => {
+    if (!isTeacherMode) return;
     onUpdateGrade?.(newGrade);
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setSaveStatus(isOnline ? 'saved' : 'pending');
@@ -539,29 +563,6 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
     savedTimeoutRef.current = setTimeout(() => {
       setSaveStatus('idle');
     }, 1500);
-  };
-
-  // Action: Previous / Next surah -> writes immediately
-  const handleNavigateSurah = (targetSurahNum: number) => {
-    const target = QURAN_SURAHS.find((s) => s.number === targetSurahNum);
-    if (!target || targetSurahNum === selectedSurahNumber) return;
-
-    const prevSnapshot: HistorySnapshot = {
-      isFreeWriting,
-      freeText,
-      selectedSurahNumber,
-      fromAyah,
-      toAyah,
-      formattedText: lastPersistedTextRef.current,
-    };
-
-    setSelectedSurahNumber(target.number);
-    setFromAyah(1);
-    setToAyah(target.ayahCount);
-    setIsFreeWriting(false);
-
-    const formatted = formatQuranHomework(target.arabicName, 1, target.ayahCount, target.ayahCount);
-    performWrite(formatted, prevSnapshot);
   };
 
   // Action: Full Surah button -> writes immediately
@@ -643,6 +644,155 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
   // Numbers 1 to total ayahs
   const ayahNumbers = Array.from({ length: currentSurah.ayahCount }, (_, i) => i + 1);
 
+  const GRADE_STEPS: GradeValue[] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+
+  const resolveGradeFromPointer = (clientX: number): GradeValue | null => {
+    const track = gradeSliderRef.current;
+    if (!track) return null;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const stepIndex = Math.round(ratio * (GRADE_STEPS.length - 1));
+    return GRADE_STEPS[stepIndex];
+  };
+
+  const renderInlineGrades = () => {
+    if (activeTaskType === 'third') return null;
+    const isUnset = grade === null || grade === undefined;
+    const activeStyle = getGradeBadgeStyle(grade ?? null);
+    const thumbPercent = isUnset ? 0 : ((grade - 10) / 90) * 100;
+
+    return (
+      <div className="bg-white border border-[#E4DCC8] rounded-[16px] p-3 space-y-2.5 shadow-2xs">
+        {/* Top live grade badge: icon + number with instant color/icon update */}
+        <div
+          className={`w-full h-14 rounded-[14px] flex items-center justify-center gap-2.5 transition-colors duration-150 ${activeStyle.bg} ${activeStyle.text}`}
+          dir="ltr"
+          aria-live="polite"
+        >
+          {isUnset ? (
+            <span className="text-sm sm:text-base font-semibold opacity-80" dir="rtl">
+              — بدون تقييم
+            </span>
+          ) : (
+            <>
+              <span className="text-[20px] leading-none shrink-0">{activeStyle.icon}</span>
+              <span className="text-[28px] font-bold tabular-nums leading-none">
+                {activeStyle.score}
+              </span>
+            </>
+          )}
+        </div>
+
+        {/* Interactive Slider (10 on left -> 100 on right) */}
+        <div className="pt-1 select-none" dir="ltr">
+          <div
+            className={`relative h-8 flex items-center touch-none ${
+              isTeacherMode ? 'cursor-pointer' : 'cursor-default opacity-80'
+            }`}
+            onPointerDown={(e) => {
+              if (!isTeacherMode) return;
+              e.preventDefault();
+              isDraggingGradeRef.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const nextVal = resolveGradeFromPointer(e.clientX);
+              if (nextVal !== null && nextVal !== grade) {
+                handleGradeChange(nextVal);
+              }
+            }}
+            onPointerMove={(e) => {
+              if (!isTeacherMode || !isDraggingGradeRef.current) return;
+              const nextVal = resolveGradeFromPointer(e.clientX);
+              if (nextVal !== null && nextVal !== grade) {
+                handleGradeChange(nextVal);
+              }
+            }}
+            onPointerUp={(e) => {
+              if (isDraggingGradeRef.current) {
+                isDraggingGradeRef.current = false;
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              }
+            }}
+            onPointerCancel={() => {
+              isDraggingGradeRef.current = false;
+            }}
+          >
+            {/* Full-width grey track line */}
+            <div className="w-full h-1.5 rounded-full bg-[#E5E7EB]" />
+
+            {/* Inset reference container aligned to centers of 10..100 grid columns (5% inset each side) */}
+            <div
+              ref={gradeSliderRef}
+              className="absolute inset-y-0 left-[5%] right-[5%] flex items-center pointer-events-none"
+            >
+              {!isUnset && (
+                <div
+                  style={{ left: `${thumbPercent}%` }}
+                  className="absolute -translate-x-1/2 w-6 h-6 rounded-full bg-white border border-[#C7CCD4] shadow-sm transition-[left] duration-75"
+                />
+              )}
+            </div>
+
+            {/* Accessible range input for keyboard navigation */}
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={10}
+              disabled={!isTeacherMode}
+              value={isUnset ? 50 : grade}
+              aria-label="الدرجة"
+              aria-valuetext={isUnset ? 'بدون تقييم' : String(grade)}
+              onChange={(e) => handleGradeChange(Number(e.target.value) as GradeValue)}
+              className="sr-only"
+            />
+          </div>
+
+          {/* Clickable numbers underneath (10 on left -> 100 on right) */}
+          <div className="grid grid-cols-10 items-center mt-0.5" dir="ltr">
+            {GRADE_STEPS.map((val) => {
+              const isSelected = grade === val;
+              return (
+                <button
+                  key={`grade-num-${val}`}
+                  type="button"
+                  disabled={!isTeacherMode}
+                  onClick={() => handleGradeChange(val)}
+                  aria-pressed={isSelected}
+                  className={`py-1 text-center text-[12px] sm:text-[13px] tabular-nums leading-none transition-colors select-none ${
+                    isSelected
+                      ? 'font-bold text-[#111827] underline decoration-2 underline-offset-4'
+                      : 'font-medium text-[#1F2A3D] hover:text-[#0E5C56]'
+                  } ${isTeacherMode ? 'cursor-pointer' : 'cursor-default'}`}
+                >
+                  {val}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Full-width "بدون تقييم" button */}
+        <button
+          type="button"
+          disabled={!isTeacherMode}
+          onClick={() => handleGradeChange(null)}
+          aria-pressed={isUnset}
+          className={`w-full h-10 rounded-[12px] text-sm font-medium border transition-all select-none ${
+            isUnset
+              ? 'bg-[#F3F4F6] text-[#1F2A3D] border-[#9CA3AF]'
+              : 'bg-white text-[#5B6478] border-[#D3CDBB] hover:bg-[#F8F8F8]'
+          } ${isTeacherMode ? 'cursor-pointer active:scale-[0.99]' : 'cursor-default'}`}
+          dir="rtl"
+        >
+          بدون تقييم
+        </button>
+      </div>
+    );
+  };
+
   return createPortal(
     <div
       ref={backdropRef}
@@ -652,7 +802,7 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
           handleClose();
         }
       }}
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/45 animate-fade-in select-none"
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-black/45 animate-fade-in select-none"
       style={{
         backdropFilter: 'blur(2px)',
         WebkitBackdropFilter: 'blur(2px)',
@@ -666,8 +816,7 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
         aria-labelledby="homework-dialog-title"
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 'calc(100% - 32px)',
-          maxWidth: '420px',
+          width: 'min(calc(100% - 24px), 420px)',
           maxHeight: '90dvh',
           backgroundColor: '#F8F5EC',
           border: '1px solid #E4DCC8',
@@ -675,11 +824,11 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
           boxShadow: '0 10px 30px rgba(0,0,0,.25)',
           padding: '12px 14px 14px',
         }}
-        className="flex flex-col relative text-[#1F2A3D] font-sans antialiased"
+        className="flex flex-col overflow-hidden relative text-[#1F2A3D] font-sans antialiased"
         dir="ltr"
       >
-        {/* Header Row (title on left; on right, in this order: status chip, pencil button, X button) */}
-        <div className="flex items-center justify-between border-b border-[#E4DCC8] pb-2 mb-3 shrink-0 select-none">
+        {/* Header Row (auto-detected task title on left; status chip, pencil button, X button on right) */}
+        <div className="flex items-center justify-between border-b border-[#E4DCC8] pb-2 mb-2.5 shrink-0 select-none">
           {/* Left: Book icon + Title */}
           <div className="flex items-center gap-2 min-w-0 pr-2">
             <BookOpen className="w-4 h-4 text-[#B8860B] shrink-0" />
@@ -688,7 +837,7 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
               className="font-bold text-sm sm:text-base text-[#0E5C56] leading-none truncate"
             >
               {activeTaskType === 'third'
-                ? 'Read at home (قراءة منزلية)'
+                ? 'just Reading'
                 : activeTaskType === 'murajaa'
                 ? 'Review (مراجعة)'
                 : activeTaskType === 'hifz'
@@ -698,11 +847,11 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
           </div>
 
           {/* Right: In exact order [status chip, pencil button, X button] */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Status chip with reserved width (~96px) so header never shifts */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Status chip with reserved width so header never shifts */}
             <div
               aria-live="polite"
-              className="min-w-[96px] h-7 flex items-center justify-end"
+              className="min-w-[84px] h-7 flex items-center justify-end"
             >
               {saveStatus === 'error' ? (
                 <div className="h-7 px-2 bg-[#FCEBEB] text-[#791F1F] rounded-full flex items-center gap-1 text-[12px] font-semibold border border-[#791F1F]/20">
@@ -769,130 +918,93 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
           </div>
         </div>
 
-        {/* Task Type Options: Hifz, Review, Read at home */}
-        <div className="flex items-center gap-1.5 p-1 bg-[#FAF6EE] border border-[#E4DCC8] rounded-xl mb-3 shrink-0">
-          {[
-            { id: 'hifz', label: 'Hifz (حفظ)' },
-            { id: 'murajaa', label: 'Review (مراجعة)' },
-            { id: 'third', label: 'Read at home (قراءة منزلية)' },
-          ].map((t) => {
-            const isSelected = activeTaskType === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  const newType = t.id as 'hifz' | 'murajaa' | 'third';
-                  setActiveTaskType(newType);
-                  onSelectTaskType?.(newType);
-                }}
-                className={`flex-1 py-1 px-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer text-center whitespace-nowrap truncate ${
-                  isSelected
-                    ? 'bg-[#0E5C56] text-white shadow-2xs'
-                    : 'text-[#5B6478] hover:bg-white/80'
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Dialog Body (scrolls internally if needed) */}
-        <div className="flex-1 overflow-y-auto space-y-3.5 pr-0.5" style={{ WebkitOverflowScrolling: 'touch' }}>
+        {/* Dialog Body (scrolls internally on small screens) */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5 pb-0.5"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {isFreeWriting ? (
             /* Custom Text Input Mode */
-            <div className="space-y-3 py-1">
-              <input
-                type="text"
-                value={freeText}
-                onChange={(e) => handleFreeTextChange(e.target.value)}
-                onBlur={() => flushFreeText()}
-                placeholder="اكتب نص الواجب المخصص (مثال: مراجعة الجزء 28)..."
-                className="w-full bg-white border border-[#D3CDBB] rounded-[12px] px-3.5 py-2.5 text-sm font-bold text-[#1F2A3D] focus:outline-none focus:ring-2 focus:ring-[#156E67]/40 text-right shadow-2xs"
-                dir="auto"
-                autoFocus
-              />
-
-              {/* Status & Grade in free text mode */}
-              <div className="flex items-center justify-between bg-white border border-[#D3CDBB] rounded-[12px] p-2.5 shadow-2xs">
-                <span className="text-xs font-semibold text-[#0E5C56]" dir="rtl">
-                  {detectedSurah ? `سورة ${detectedSurah.arabicName}` : 'التقييم'}
-                </span>
-                <div className="flex items-center gap-2">
-                  {activeTaskType !== 'third' && (
-                    <GradeBadge
-                      grade={grade ?? null}
-                      editable={isTeacherMode}
-                      onChange={handleGradeChange}
-                      idPrefix="free-grade"
-                    />
-                  )}
-                  {detectedSurah && (
-                    <button
-                      type="button"
-                      ref={statusTriggerRef}
-                      aria-haspopup="listbox"
-                      aria-expanded={openDropdown === 'status'}
-                      onClick={() => toggleDropdown('status')}
-                      className="h-10 px-3 bg-white border border-[#D3CDBB] rounded-lg flex items-center gap-2 cursor-pointer hover:border-[#156E67]"
-                    >
-                      <span
-                        className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs border border-black/10"
-                        style={{ backgroundColor: currentStatusMeta.bgColor }}
-                      />
-                      <span className="text-xs font-semibold text-[#1F2A3D]">
-                        {currentStatusMeta.shortLabel}
-                      </span>
-                      <ChevronDown className="w-3.5 h-3.5 text-gray-400" />
-                    </button>
-                  )}
-                </div>
+            <div className="space-y-2.5 py-0.5">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={freeText}
+                  onChange={(e) => handleFreeTextChange(e.target.value)}
+                  onBlur={() => flushFreeText()}
+                  placeholder="اكتب نص الواجب المخصص (مثال: مراجعة الجزء 28)..."
+                  className="flex-1 min-w-0 bg-white border border-[#D3CDBB] rounded-[12px] px-3.5 py-2.5 text-sm font-bold text-[#1F2A3D] focus:outline-none focus:ring-2 focus:ring-[#156E67]/40 text-right shadow-2xs"
+                  dir="auto"
+                  autoFocus
+                />
+                {detectedSurah && activeTaskType !== 'third' && (
+                  <button
+                    type="button"
+                    ref={statusTriggerRef}
+                    aria-haspopup="listbox"
+                    aria-expanded={openDropdown === 'status'}
+                    onClick={() => toggleDropdown('status')}
+                    style={{
+                      backgroundColor: currentStatusMeta.bgColor,
+                      color: currentStatusMeta.textColor,
+                    }}
+                    className="h-[44px] px-2.5 border border-black/15 rounded-[12px] flex items-center gap-1.5 cursor-pointer hover:brightness-95 transition-all shrink-0 shadow-2xs"
+                  >
+                    <span className="text-xs font-bold truncate max-w-[96px]">
+                      {currentStatusMeta.shortLabel}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                  </button>
+                )}
               </div>
+
+              {renderInlineGrades()}
             </div>
           ) : (
             /* Quran Picker Mode */
             <>
-              {/* Row 1: [surah field | status button] */}
-              <div className="flex items-center gap-2.5 w-full">
-                {/* 2) SURAH FIELD (flex: 1, Arabic name only, 20px, weight 700 + chevron-down) */}
+              {/* Row 1: Large Surah Name + Smaller Status-Colored Dropdown on same line */}
+              <div className="flex items-center gap-2 w-full">
+                {/* Large Surah Trigger */}
                 <button
                   type="button"
                   ref={surahTriggerRef}
                   aria-haspopup="listbox"
                   aria-expanded={openDropdown === 'surah'}
                   onClick={() => toggleDropdown('surah')}
-                  className="flex-1 min-w-[170px] h-[52px] bg-white border border-[#D3CDBB] rounded-[12px] px-3.5 flex items-center justify-between shadow-2xs cursor-pointer hover:border-[#156E67] focus:outline-none focus:ring-2 focus:ring-[#156E67]/30 transition-all select-none"
+                  className="flex-1 min-w-0 h-[52px] bg-white border border-[#D3CDBB] rounded-[12px] px-3.5 flex items-center justify-between shadow-2xs cursor-pointer hover:border-[#156E67] focus:outline-none focus:ring-2 focus:ring-[#156E67]/30 transition-all select-none"
                 >
-                  <span className="text-[20px] font-bold text-[#1F2A3D] truncate" dir="rtl">
+                  <span className="text-[22px] sm:text-[24px] font-bold text-[#1F2A3D] truncate leading-none" dir="rtl">
                     {currentSurah.arabicName}
                   </span>
                   <ChevronDown className="w-4 h-4 text-gray-500 shrink-0 ml-2" />
                 </button>
 
-                {/* 1) STATUS BUTTON (compact, height 52px, radius 12px, white, 1px border) */}
-                <button
-                  type="button"
-                  ref={statusTriggerRef}
-                  aria-haspopup="listbox"
-                  aria-expanded={openDropdown === 'status'}
-                  onClick={() => toggleDropdown('status')}
-                  className="h-[52px] bg-white border border-[#D3CDBB] rounded-[12px] px-3 flex items-center justify-between gap-2 shadow-2xs cursor-pointer hover:border-[#156E67] focus:outline-none focus:ring-2 focus:ring-[#156E67]/30 transition-all shrink-0 select-none min-w-[125px]"
-                >
-                  <span
-                    className="w-3.5 h-3.5 rounded-full shrink-0 shadow-2xs border border-black/10"
-                    style={{ backgroundColor: currentStatusMeta.bgColor }}
-                  />
-                  <span className="text-xs sm:text-sm font-semibold text-[#1F2A3D] truncate">
-                    {currentStatusMeta.shortLabel}
-                  </span>
-                  <ChevronDown className="w-3.5 h-3.5 text-gray-400 shrink-0 ml-0.5" />
-                </button>
+                {/* Smaller Status Dropdown colored by selected status (hidden for just Reading) */}
+                {activeTaskType !== 'third' && (
+                  <button
+                    type="button"
+                    ref={statusTriggerRef}
+                    aria-haspopup="listbox"
+                    aria-expanded={openDropdown === 'status'}
+                    onClick={() => toggleDropdown('status')}
+                    style={{
+                      backgroundColor: currentStatusMeta.bgColor,
+                      color: currentStatusMeta.textColor,
+                    }}
+                    className="h-[46px] max-w-[138px] border border-black/15 rounded-[12px] px-2.5 flex items-center justify-between gap-1.5 shadow-2xs cursor-pointer hover:brightness-95 focus:outline-none focus:ring-2 focus:ring-[#156E67]/30 transition-all shrink-0 select-none"
+                  >
+                    <span className="text-xs font-bold truncate">
+                      {currentStatusMeta.shortLabel}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                  </button>
+                )}
               </div>
 
-              {/* Row 2: [From field -> To field | GradeBadge] (52px high, radius 12px, white, 1px border, centered 20px weight 500) */}
-              <div className="flex items-center gap-2 sm:gap-2.5 w-full">
-                {/* From field */}
+              {/* Row 2: Ayah range (From smaller on LEFT -> To larger on RIGHT, LTR) */}
+              <div className="flex items-end gap-2 w-full" dir="ltr">
+                {/* From (smaller) */}
                 <div className="flex-1 flex flex-col gap-1">
                   <span className="text-[11px] font-semibold text-[#5B6478] px-1">From</span>
                   <button
@@ -901,21 +1013,21 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
                     aria-haspopup="listbox"
                     aria-expanded={openDropdown === 'from'}
                     onClick={() => toggleDropdown('from')}
-                    className="w-full h-[52px] bg-white border border-[#D3CDBB] rounded-[12px] px-3 flex items-center justify-between shadow-2xs cursor-pointer hover:border-[#156E67] focus:outline-none focus:ring-2 focus:ring-[#156E67]/30 transition-all"
+                    className="w-full h-[46px] bg-white border border-[#D3CDBB] rounded-[12px] px-3 flex items-center justify-between shadow-2xs cursor-pointer hover:border-[#156E67] focus:outline-none focus:ring-2 focus:ring-[#156E67]/30 transition-all"
                   >
-                    <span className="flex-1 text-center text-[20px] font-medium text-[#1F2A3D] tabular-nums">
+                    <span className="flex-1 text-center text-[19px] font-semibold text-[#1F2A3D] tabular-nums">
                       {fromAyah}
                     </span>
                     <ChevronDown className="w-4 h-4 text-gray-400 shrink-0" />
                   </button>
                 </div>
 
-                {/* Arrow Icon between them */}
-                <div className="shrink-0 pt-4 flex items-center justify-center">
-                  <ArrowRight className="w-4 sm:w-5 h-4 sm:h-5 text-[#0E5C56]" />
+                {/* Arrow */}
+                <div className="shrink-0 h-[46px] flex items-center justify-center">
+                  <ArrowRight className="w-4 h-4 text-[#0E5C56]" />
                 </div>
 
-                {/* To field */}
+                {/* To (larger) */}
                 <div className="flex-1 flex flex-col gap-1">
                   <span className="text-[11px] font-semibold text-[#5B6478] px-1">To</span>
                   <button
@@ -924,69 +1036,33 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
                     aria-haspopup="listbox"
                     aria-expanded={openDropdown === 'to'}
                     onClick={() => toggleDropdown('to')}
-                    className="w-full h-[52px] bg-white border border-[#D3CDBB] rounded-[12px] px-3 flex items-center justify-between shadow-2xs cursor-pointer hover:border-[#156E67] focus:outline-none focus:ring-2 focus:ring-[#156E67]/30 transition-all"
+                    className="w-full h-[46px] bg-white border border-[#D3CDBB] rounded-[12px] px-3 flex items-center justify-between shadow-2xs cursor-pointer hover:border-[#156E67] focus:outline-none focus:ring-2 focus:ring-[#156E67]/30 transition-all"
                   >
-                    <span className="flex-1 text-center text-[20px] font-medium text-[#1F2A3D] tabular-nums">
+                    <span className="flex-1 text-center text-[19px] font-semibold text-[#1F2A3D] tabular-nums">
                       {toAyah}
                     </span>
                     <ChevronDown className="w-4 h-4 text-gray-400 shrink-0" />
                   </button>
                 </div>
-
-                {/* Grade Badge (next to 22 / To field - hidden when task type is Read at home) */}
-                {activeTaskType !== 'third' && (
-                  <div className="shrink-0 flex flex-col gap-1">
-                    <span className="text-[11px] font-semibold text-[#5B6478] px-1 text-center">Grade</span>
-                    <GradeBadge
-                      grade={grade ?? null}
-                      editable={isTeacherMode}
-                      onChange={handleGradeChange}
-                      idPrefix="modal-grade"
-                      size="editor"
-                    />
-                  </div>
-                )}
               </div>
 
-              {/* Row 3: [‹  السورة كاملة  ›] */}
-              <div className="flex items-center gap-1.5 pt-1">
-                {/* Prev Surah */}
-                <button
-                  type="button"
-                  onClick={() => prevSurah && handleNavigateSurah(prevSurah.number)}
-                  disabled={!prevSurah}
-                  className="flex-1 min-h-[44px] py-1.5 px-2 bg-white hover:bg-slate-100 disabled:opacity-40 border border-[#D3CDBB] rounded-xl text-xs font-semibold text-gray-700 flex items-center justify-center gap-1 cursor-pointer transition-all active:scale-95 disabled:pointer-events-none shadow-2xs"
-                  title={prevSurah ? `السورة السابقة: ${prevSurah.arabicName}` : ''}
-                >
-                  <ChevronLeft className="w-4 h-4 text-gray-500" />
-                  <span className="truncate">{prevSurah ? prevSurah.arabicName : 'السابقة'}</span>
-                </button>
-
-                {/* Toggle Full Surah */}
+              {/* Row 3: Only "السورة كاملة" button (Prev/Next removed) */}
+              <div>
                 <button
                   type="button"
                   onClick={handleToggleFullSurah}
-                  className={`flex-1 min-h-[44px] py-1.5 px-2 border rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-all active:scale-95 shadow-2xs ${
+                  className={`w-full h-[38px] px-3 border rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98] shadow-2xs ${
                     isFullSurah
                       ? 'bg-[#156E67] text-white border-[#156E67]'
                       : 'bg-white hover:bg-[#EAF6EE] text-[#0E5C56] border-[#D3CDBB]'
                   }`}
                 >
-                  <span>{isFullSurah ? 'كاملة ✓' : 'السورة كاملة'}</span>
-                </button>
-
-                {/* Next Surah */}
-                <button
-                  type="button"
-                  onClick={() => nextSurah && handleNavigateSurah(nextSurah.number)}
-                  disabled={!nextSurah}
-                  className="flex-1 min-h-[44px] py-1.5 px-2 bg-white hover:bg-slate-100 disabled:opacity-40 border border-[#D3CDBB] rounded-xl text-xs font-semibold text-gray-700 flex items-center justify-center gap-1 cursor-pointer transition-all active:scale-95 disabled:pointer-events-none shadow-2xs"
-                  title={nextSurah ? `السورة التالية: ${nextSurah.arabicName}` : ''}
-                >
-                  <span className="truncate">{nextSurah ? nextSurah.arabicName : 'التالية'}</span>
-                  <ChevronRight className="w-4 h-4 text-gray-500" />
+                  <span>{isFullSurah ? 'السورة كاملة ✓' : 'السورة كاملة'}</span>
                 </button>
               </div>
+
+              {/* Row 4: Inline Grades Panel (hidden for just Reading) */}
+              {renderInlineGrades()}
             </>
           )}
         </div>
@@ -1008,53 +1084,70 @@ export const InlineHomeworkEditor: React.FC<InlineHomeworkEditorProps> = ({
             top: `${dropdownCoords.top}px`,
             left: `${dropdownCoords.left}px`,
             width: `${dropdownCoords.width}px`,
-            maxHeight: '288px',
+            maxHeight: openDropdown === 'surah' ? 'min(350px, calc(100dvh - 96px))' : '288px',
             zIndex: 100000,
             WebkitOverflowScrolling: 'touch',
           }}
-          className="bg-white border border-[#D3CDBB] rounded-[12px] shadow-xl overflow-hidden flex flex-col animate-fade-in text-[#1F2A3D]"
+          className="bg-white border border-[#D3CDBB] rounded-[14px] shadow-xl overflow-hidden flex flex-col animate-fade-in text-[#1F2A3D]"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* SURAH DROPDOWN */}
+          {/* SURAH DROPDOWN: 3-column grid in Mushaf order centered on current surah */}
           {openDropdown === 'surah' && (
             <>
-              {/* Sticky Search Input (40px, placeholder "Search", NOT auto-focused) */}
-              <div className="sticky top-0 z-10 bg-white p-2 border-b border-[#D3CDBB]/60">
+              {/* Sticky Search Input */}
+              <div className="sticky top-0 z-10 bg-white p-2 border-b border-[#D3CDBB]/60 shrink-0">
                 <input
                   type="text"
                   value={surahSearch}
                   onChange={(e) => setSurahSearch(e.target.value)}
-                  placeholder="Search"
-                  className="w-full h-10 px-3 text-sm bg-slate-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0E5C56] text-right"
+                  placeholder="ابحث عن سورة..."
+                  className="w-full h-9 px-3 text-sm bg-slate-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0E5C56] text-right"
                   dir="rtl"
                 />
               </div>
 
-              {/* Surah List: 114 surahs in mushaf order, Arabic names only (18px, weight 600, dir="rtl") */}
-              <div ref={surahListRef} className="overflow-y-auto flex-1 divide-y divide-gray-100" style={{ WebkitOverflowScrolling: 'touch' }}>
-                {filteredSurahs.map((s) => {
-                  const isSelected = s.number === currentSurah.number;
-                  return (
-                    <button
-                      key={`surah-${s.number}`}
-                      ref={isSelected ? currentSurahItemRef : undefined}
-                      role="option"
-                      aria-selected={isSelected}
-                      type="button"
-                      onClick={() => handleSelectSurah(s.number)}
-                      className={`w-full min-h-[46px] h-12 px-3.5 flex items-center justify-between text-right cursor-pointer transition-colors ${
-                        isSelected ? 'bg-[#E1F5EE]' : 'hover:bg-[#F8F5EC]'
-                      }`}
-                    >
-                      <div className="w-5 shrink-0 flex items-center justify-center">
-                        {isSelected && <Check className="w-4 h-4 text-[#0E5C56] stroke-[2.5]" />}
-                      </div>
-                      <span className="text-[18px] font-semibold text-[#1F2A3D] flex-1 text-right" dir="rtl">
-                        {s.arabicName}
-                      </span>
-                    </button>
-                  );
-                })}
+              {/* 3-Column Grid of all 114 surahs in Mushaf order (RTL reading order) */}
+              <div
+                ref={surahListRef}
+                dir="rtl"
+                className="overflow-y-auto flex-1 relative p-2 grid grid-cols-3 gap-1.5 content-start"
+                style={{ WebkitOverflowScrolling: 'touch' }}
+              >
+                {filteredSurahs.length === 0 ? (
+                  <div className="col-span-3 py-8 text-center text-sm text-[#5B6478]">
+                    لا توجد سورة مطابقة
+                  </div>
+                ) : (
+                  filteredSurahs.map((s) => {
+                    const isSelected = s.number === currentSurah.number;
+                    return (
+                      <button
+                        key={`surah-${s.number}`}
+                        ref={isSelected ? currentSurahItemRef : undefined}
+                        role="option"
+                        aria-selected={isSelected}
+                        type="button"
+                        onClick={() => handleSelectSurah(s.number)}
+                        className={`min-h-[48px] px-1.5 py-2 rounded-xl border flex flex-col items-center justify-center text-center cursor-pointer transition-all select-none ${
+                          isSelected
+                            ? 'bg-[#0E5C56] text-white border-[#0E5C56] shadow-sm'
+                            : 'bg-[#FAF8F3] hover:bg-[#E1F5EE] text-[#1F2A3D] border-[#E4DCC8]'
+                        }`}
+                      >
+                        <span
+                          className={`text-[10px] font-medium tabular-nums leading-none mb-0.5 ${
+                            isSelected ? 'text-white/80' : 'text-[#5B6478]/75'
+                          }`}
+                        >
+                          {s.number}
+                        </span>
+                        <span className="text-[13.5px] sm:text-[14px] font-bold leading-tight truncate max-w-full">
+                          {s.arabicName}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
               </div>
             </>
           )}

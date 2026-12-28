@@ -559,7 +559,7 @@ export const MainPortal: React.FC<MainPortalProps> = ({
                   <Shield className="w-4 h-4" />
                 </div>
                 <h1 className="text-[17px] font-medium text-white leading-none tracking-tight whitespace-nowrap">
-                  Quran Homework Portal
+                  All Students
                 </h1>
               </div>
 

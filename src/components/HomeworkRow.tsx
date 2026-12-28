@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar, Layers, Trash2, BookOpen, X } from 'lucide-react';
 import { Entry, GradeValue, SurahMemorizationStatus } from '../types';
-import { getWeekdayShort, getDayOfMonth } from '../utils/dateUtils';
+import { getWeekdayShort, getDayOfMonth, formatLocalDate } from '../utils/dateUtils';
 import { GradeBadge } from './GradeBadge';
 import { OnTimeBadge } from './OnTimeBadge';
 import { InlineHomeworkEditor } from './InlineHomeworkEditor';
@@ -14,6 +14,209 @@ import {
   QuranSurah,
   toArabicIndicDigits,
 } from '../data/quranSurahs';
+
+const REFERENCE_SURAH_TEXT = 'الممتحنة';
+const KASHIDA = '\u0640';
+const NON_CONNECTING_AFTER = new Set([
+  'ا', 'أ', 'إ', 'آ', 'ٱ',
+  'د', 'ذ', 'ر', 'ز',
+  'و', 'ؤ', 'ة', 'ء', 'ى',
+  ' ', '\u0640',
+]);
+const ALEF_FORMS = new Set(['ا', 'أ', 'إ', 'آ', 'ٱ']);
+const DIACRITIC_RE = /[\u064B-\u065F\u0670]/;
+
+let measureCanvasCtx: CanvasRenderingContext2D | null = null;
+function getMeasureCtx(): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null;
+  if (!measureCanvasCtx) {
+    const canvas = document.createElement('canvas');
+    measureCanvasCtx = canvas.getContext('2d');
+  }
+  return measureCanvasCtx;
+}
+
+function getValidKashidaSlots(text: string): number[] {
+  const slots: number[] = [];
+  for (let i = 0; i < text.length - 1; i++) {
+    const curr = text[i];
+    if (NON_CONNECTING_AFTER.has(curr) || DIACRITIC_RE.test(curr)) continue;
+
+    // Find next non-diacritic character
+    let nextIdx = i + 1;
+    while (nextIdx < text.length && DIACRITIC_RE.test(text[nextIdx])) {
+      nextIdx++;
+    }
+    if (nextIdx >= text.length) continue;
+    const next = text[nextIdx];
+    if (next === ' ' || next === KASHIDA) continue;
+
+    // Never insert kashida between Lam and Alef
+    if (curr === 'ل' && ALEF_FORMS.has(next)) continue;
+
+    slots.push(i);
+  }
+  return slots;
+}
+
+function buildKashidaString(text: string, counts: number[], slots: number[]): string {
+  const insertAfter = new Map<number, number>();
+  for (let s = 0; s < slots.length; s++) {
+    if (counts[s] > 0) insertAfter.set(slots[s], counts[s]);
+  }
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    out += text[i];
+    const extra = insertAfter.get(i);
+    if (extra) out += KASHIDA.repeat(extra);
+  }
+  return out;
+}
+
+interface KashidaSurahNameProps {
+  name: string;
+  className?: string;
+  title?: string;
+  onClick?: (e: React.MouseEvent) => void;
+}
+
+const KashidaSurahName: React.FC<KashidaSurahNameProps> = ({
+  name,
+  className = '',
+  title,
+  onClick,
+}) => {
+  const spanRef = useRef<HTMLSpanElement>(null);
+  const [renderState, setRenderState] = useState<{
+    display: string;
+    targetWidth: number | null;
+    fontSizePx: number | null;
+  }>({ display: name, targetWidth: null, fontSizePx: null });
+
+  useEffect(() => {
+    const compute = () => {
+      const el = spanRef.current;
+      const ctx = getMeasureCtx();
+      if (!el || !ctx) {
+        setRenderState({ display: name, targetWidth: null, fontSizePx: null });
+        return;
+      }
+
+      // Measure using the element's base responsive font (temporarily ignore inline override)
+      const prevFontSize = el.style.fontSize;
+      el.style.fontSize = '';
+      const cs = window.getComputedStyle(el);
+      const fontSpec = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const baseFontPx = parseFloat(cs.fontSize) || 16;
+      el.style.fontSize = prevFontSize;
+
+      ctx.font = fontSpec;
+      const targetWidth = ctx.measureText(REFERENCE_SURAH_TEXT).width;
+      const baseWidth = ctx.measureText(name).width;
+
+      if (targetWidth <= 0) {
+        setRenderState({ display: name, targetWidth: null, fontSizePx: null });
+        return;
+      }
+
+      // Case 1: Longer/wider than "الواقعة" -> shrink font slightly to stay on one line
+      if (baseWidth > targetWidth + 0.5) {
+        const scaled = Math.max(10.5, baseFontPx * (targetWidth / baseWidth));
+        setRenderState({
+          display: name,
+          targetWidth,
+          fontSizePx: scaled,
+        });
+        return;
+      }
+
+      // Case 2: Equal to "الواقعة"
+      if (Math.abs(baseWidth - targetWidth) <= 0.5) {
+        setRenderState({ display: name, targetWidth, fontSizePx: null });
+        return;
+      }
+
+      // Case 3: Shorter than "الواقعة" -> add display-only kashida at valid positions
+      const allSlots = getValidKashidaSlots(name);
+      if (allSlots.length === 0) {
+        // E.g. ص, ق — no valid connecting slot
+        setRenderState({ display: name, targetWidth, fontSizePx: null });
+        return;
+      }
+
+      // Prefer non-"ال" prefix slots when available, prioritizing rightmost/body slots naturally
+      const nonPrefixSlots = allSlots.filter((idx) => !(idx === 1 && name[0] === 'ا' && name[1] === 'ل'));
+      const preferredOrder = (nonPrefixSlots.length > 0 ? nonPrefixSlots : allSlots).slice().reverse();
+
+      const counts = new Array(allSlots.length).fill(0);
+      const slotIndexInAll = new Map<number, number>();
+      allSlots.forEach((pos, idx) => slotIndexInAll.set(pos, idx));
+
+      let bestDisplay = name;
+      let currentWidth = baseWidth;
+      const maxIterations = 24;
+
+      // Measure a single kashida step so we never exceed the column width
+      for (let iter = 0; iter < maxIterations; iter++) {
+        if (currentWidth >= targetWidth - 1) break;
+
+        const targetSlotPos = preferredOrder[iter % preferredOrder.length];
+        const arrIdx = slotIndexInAll.get(targetSlotPos)!;
+        counts[arrIdx] += 1;
+
+        const candidate = buildKashidaString(name, counts, allSlots);
+        const candidateWidth = ctx.measureText(candidate).width;
+
+        if (candidateWidth > targetWidth) {
+          // Stop before overflowing the column width
+          counts[arrIdx] -= 1;
+          break;
+        }
+
+        bestDisplay = candidate;
+        currentWidth = candidateWidth;
+      }
+
+      setRenderState({
+        display: bestDisplay,
+        targetWidth,
+        fontSizePx: null,
+      });
+    };
+
+    compute();
+
+    let cancelled = false;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) compute();
+      });
+    }
+
+    const handleResize = () => compute();
+    window.addEventListener('resize', handleResize);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [name]);
+
+  return (
+    <span
+      ref={spanRef}
+      onClick={onClick}
+      dir="rtl"
+      title={title}
+      style={{
+        width: renderState.targetWidth ? `${Math.ceil(renderState.targetWidth)}px` : undefined,
+        fontSize: renderState.fontSizePx ? `${renderState.fontSizePx.toFixed(2)}px` : undefined,
+      }}
+      className={`flex-none text-left whitespace-nowrap overflow-hidden leading-tight ${className}`}
+    >
+      {renderState.display}
+    </span>
+  );
+};
 
 interface HomeworkRowProps {
   entry: Entry;
@@ -27,6 +230,7 @@ interface HomeworkRowProps {
   focusScore?: number;
   isHighlighted?: boolean;
   onUpdateEntry: (updated: Entry) => void;
+  onMoveEntryDate?: (entry: Entry, newDate: string) => boolean;
   onDeleteEntry: (entryId: string, entryDate?: string) => void;
   onDuplicateEntry?: (entry: Entry) => void;
   onUpdateSurahStatus?: (surahNumber: number, status: SurahMemorizationStatus) => void;
@@ -45,6 +249,7 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
   focusScore = 95,
   isHighlighted = false,
   onUpdateEntry,
+  onMoveEntryDate,
   onDeleteEntry,
   onUpdateSurahStatus,
   onOpenSurahInMushaf,
@@ -61,15 +266,17 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
   // Day Actions Dropdown (anchored to whole date card)
   const [isActionsOpen, setIsActionsOpen] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [dateError, setDateError] = useState<string | null>(null);
   const actionsButtonRef = useRef<HTMLDivElement>(null);
   const actionsDropdownRef = useRef<HTMLDivElement>(null);
   const [actionsCoords, setActionsCoords] = useState<{ top: number; left: number } | null>(null);
 
   // Determine current active count of homeworks (up to 3 items)
+  const hasThirdContent = Boolean(entry.thirdText && entry.thirdText.trim().length > 0);
   const activeCount: number =
     entry.homeworkCount && entry.homeworkCount >= 1 && entry.homeworkCount <= 3
       ? entry.homeworkCount
-      : (entry.thirdText !== undefined || entry.thirdGrade !== undefined)
+      : (hasThirdContent || (entry.thirdGrade !== undefined && entry.thirdGrade !== null))
       ? 3
       : 2;
 
@@ -98,6 +305,7 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
   useEffect(() => {
     if (!isActionsOpen) {
       setIsConfirmingDelete(false);
+      setDateError(null);
       return;
     }
     updateActionsPosition();
@@ -213,10 +421,38 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
     onDeleteEntry(entry.id, entry.date);
   };
 
+  const todayStr = formatLocalDate(new Date());
+  const todayLabel = new Date().toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+  const isAlreadyToday = entry.date === todayStr;
+
   const handleDateChange = (newDate: string) => {
-    if (newDate && newDate !== entry.date) {
-      onUpdateEntry({ ...entry, date: newDate });
+    if (!newDate) return;
+    if (newDate === entry.date) {
+      setDateError(null);
+      setIsActionsOpen(false);
+      return;
     }
+    if (onMoveEntryDate) {
+      const moved = onMoveEntryDate(entry, newDate);
+      if (!moved) {
+        setDateError(
+          newDate === todayStr
+            ? 'يوجد واجب مسجل بالفعل في تاريخ اليوم'
+            : `يوجد واجب مسجل بالفعل في تاريخ ${newDate}`
+        );
+        return;
+      }
+      setDateError(null);
+      setIsActionsOpen(false);
+      return;
+    }
+    onUpdateEntry({ ...entry, date: newDate });
+    setDateError(null);
+    setIsActionsOpen(false);
   };
 
   // Find active surah rating for picker
@@ -354,34 +590,60 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
             </span>
           </div>
 
-          {/* 1. Change Date Option */}
-          <div className="pt-2 pb-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                try {
-                  dateInputRef.current?.showPicker?.();
-                } catch {
-                  dateInputRef.current?.click();
-                }
-              }}
-              className="w-full min-h-[38px] flex items-center justify-between px-2.5 py-2 rounded-xl font-bold text-[#1F2A3D] hover:bg-[#EAF6EE] hover:text-[#0E5C56] transition-all cursor-pointer active:scale-95 border border-gray-200/80 bg-slate-50/70"
-            >
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-[#0E5C56] shrink-0" />
-                <span>تغيير التاريخ (Change Date)</span>
+          {/* 1. Change Date Option: Large "اليوم · Today" button + compact "Pick" button */}
+          <div className="pt-2 pb-2 space-y-1.5">
+            <div className="flex items-stretch gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleDateChange(todayStr)}
+                className={`flex-1 min-w-0 min-h-[54px] px-2.5 py-2 rounded-2xl transition-all cursor-pointer active:scale-[0.98] flex flex-col items-center justify-center text-center shadow-xs ${
+                  isAlreadyToday
+                    ? 'bg-[#0B6A53]/85 text-white'
+                    : 'bg-[#0B6A53] hover:bg-[#085442] text-white'
+                }`}
+                title={`نقل هذا اليوم إلى اليوم (${todayStr})`}
+              >
+                <span className="text-[13.5px] font-bold leading-tight whitespace-nowrap">
+                  اليوم · Today
+                </span>
+                <span className="text-[11px] font-medium text-white/90 leading-tight mt-0.5 tabular-nums whitespace-nowrap">
+                  {todayLabel}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    dateInputRef.current?.showPicker?.();
+                  } catch {
+                    dateInputRef.current?.click();
+                  }
+                }}
+                className="w-[58px] shrink-0 min-h-[54px] rounded-2xl bg-white border border-gray-200 hover:bg-slate-50 text-[#1F2A3D] transition-all cursor-pointer active:scale-95 flex flex-col items-center justify-center gap-0.5"
+                title="اختر تاريخًا آخر"
+              >
+                <Calendar className="w-4 h-4 text-[#1F2A3D] shrink-0" />
+                <span className="text-[10.5px] font-semibold leading-none">Pick</span>
+              </button>
+            </div>
+
+            {dateError && (
+              <div
+                role="alert"
+                dir="rtl"
+                className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold text-center leading-snug"
+              >
+                {dateError}
               </div>
-              <span className="text-[10px] text-[#0E5C56] font-bold underline">
-                Pick
-              </span>
-            </button>
+            )}
+
             <input
               ref={dateInputRef}
               type="date"
               value={entry.date}
               onChange={(e) => {
                 handleDateChange(e.target.value);
-                setIsActionsOpen(false);
               }}
               className="sr-only pointer-events-none"
               tabIndex={-1}
@@ -473,382 +735,244 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
         document.body
       )}
 
-      {/* Right Card: Day's homework portions (1 to 4 homework rows) */}
+      {/* Right Card: Day's homework portions (1 to 4 homework rows) with 3 fixed aligned columns */}
       <div
         id={`content-card-${entry.id}`}
-        className={`flex-1 min-w-0 rounded-2xl sm:rounded-3xl py-1 px-2 sm:py-1.5 sm:px-2.5 flex flex-col justify-center relative transition-all ${cardBorder} min-h-[68px] sm:min-h-[72px] overflow-hidden`}
+        className={`flex-1 min-w-0 rounded-2xl sm:rounded-3xl py-1 pl-[12px] pr-2 sm:py-1.5 sm:pl-[12px] sm:pr-2.5 flex flex-col justify-center relative transition-all ${cardBorder} min-h-[68px] sm:min-h-[72px] overflow-hidden`}
       >
-        {/* Portion 1: Hifz Homework */}
-        <div
-          id={`hifz-row-${entry.id}`}
-          className="flex items-center justify-between gap-1.5 sm:gap-2 w-full min-h-[28px] sm:min-h-[30px]"
-        >
-            {isTeacherMode ? (
-              <button
-                id={`hifz-input-${entry.id}`}
-                type="button"
-                onClick={() => setPickerTarget('hifz')}
-                className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden py-1 px-1.5 -mx-1 rounded-xl text-left transition-all hover:bg-[#0E5C56]/5 active:scale-[0.99] cursor-pointer group/hifz focus:outline-none"
-                title="اضغط لتغيير السورة والآيات (Click to change Surah & Ayahs)"
-              >
-                {parsedHifz ? (
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[#1F2A3D] font-sans font-bold text-base sm:text-lg truncate leading-tight group-hover/hifz:text-[#0E5C56] transition-colors" dir="rtl">
-                      {parsedHifz.surahName}
-                    </span>
-                    <span
-                      className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
-                        parsedHifz.isFullSurah || parsedHifz.ayahRange === 'كاملة'
-                          ? 'text-[#B8860B]'
-                          : 'text-[#1F2A3D]'
-                      }`}
-                      dir={parsedHifz.isFullSurah || parsedHifz.ayahRange === 'كاملة' ? 'rtl' : 'ltr'}
-                    >
-                      <span dir="ltr">{parsedHifz.ayahRange}</span>
-                    </span>
-                  </div>
-                ) : entry.hifzText ? (
-                  <span className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate" dir="auto">
-                    {entry.hifzText.replace(/[()]/g, '').trim()}
-                  </span>
-                ) : (
-                  <span className="text-[#5B6478] italic font-normal text-xs sm:text-sm group-hover/hifz:text-[#0E5C56]">Click to select Surah...</span>
-                )}
-              </button>
-            ) : (
-              <div className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden py-1">
-                <div className="leading-tight flex items-center gap-2 whitespace-nowrap truncate min-w-0">
-                  {parsedHifz ? (
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => hifzSurah && setSelectedSurahInfo(hifzSurah)}
-                        className="text-[#1F2A3D] hover:text-[#0E5C56] font-sans font-bold text-base sm:text-lg truncate leading-tight transition-colors cursor-pointer text-right"
-                        dir="rtl"
-                        title="معلومات السورة في المصحف"
-                      >
-                        {parsedHifz.surahName}
-                      </button>
-                      <span
-                        className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
-                          parsedHifz.isFullSurah || parsedHifz.ayahRange === 'كاملة'
-                            ? 'text-[#B8860B]'
-                            : 'text-[#1F2A3D]'
-                        }`}
-                        dir={parsedHifz.isFullSurah || parsedHifz.ayahRange === 'كاملة' ? 'rtl' : 'ltr'}
-                      >
-                        <span dir="ltr">{parsedHifz.ayahRange}</span>
-                      </span>
-                    </div>
-                  ) : entry.hifzText ? (
-                    <span className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate" dir="auto">
-                      {entry.hifzText.replace(/[()]/g, '').trim()}
-                    </span>
+        {(() => {
+          const rowGridClass =
+            'flex items-center justify-start gap-[6px] w-full h-[38px] sm:h-[42px]';
+          const contentColsClass =
+            'flex items-center justify-start gap-[8px] h-full min-w-0 flex-1';
+          const ayahPillClass =
+            'w-[5.5em] flex-none h-[26px] sm:h-[28px] px-1 rounded-full bg-slate-100 text-[#1F2A3D] font-bold text-[13px] sm:text-sm md:text-[15px] tabular-nums leading-none tracking-tight shadow-2xs inline-flex items-center justify-center whitespace-nowrap';
+          const badgeSlotClass =
+            'ml-auto flex-none w-[66px] sm:w-[78px] md:w-[84px] flex items-center justify-end';
+          const readingBadgeEl = (
+            <span
+              className="flex-none inline-flex items-center gap-0.5 sm:gap-1 px-1 sm:px-2 py-0.5 rounded-full bg-transparent border border-[#D8D6CF] text-[#5B6478] text-[9px] sm:text-[11px] font-medium leading-none whitespace-nowrap"
+              dir="ltr"
+            >
+              <BookOpen className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#5B6478] shrink-0" />
+              <span>Reading</span>
+            </span>
+          );
+
+          const renderPortionContent = (
+            parsed: ReturnType<typeof parseHomeworkDisplay>,
+            rawText: string,
+            surahObj: ReturnType<typeof getSurahFromHomework>,
+            isThirdSlot: boolean,
+            editableLabel?: string
+          ) => {
+            if (parsed) {
+              const isFull = Boolean(parsed.isFullSurah || parsed.ayahRange === 'كاملة');
+              return (
+                <>
+                  {!isTeacherMode && surahObj ? (
+                    <KashidaSurahName
+                      name={parsed.surahName}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedSurahInfo(surahObj);
+                      }}
+                      className="text-[#1F2A3D] hover:text-[#0E5C56] font-sans font-bold text-[15px] sm:text-base md:text-lg transition-colors cursor-pointer"
+                      title="معلومات السورة في المصحف"
+                    />
                   ) : (
-                    <span className="text-[#5B6478] italic text-xs font-normal">No homework set</span>
+                    <KashidaSurahName
+                      name={parsed.surahName}
+                      className="text-[#1F2A3D] font-sans font-bold text-[15px] sm:text-base md:text-lg group-hover/row:text-[#0E5C56] transition-colors"
+                    />
+                  )}
+                  <span className={ayahPillClass} dir={isFull ? 'rtl' : 'ltr'}>
+                    <span dir={isFull ? 'rtl' : 'ltr'}>{parsed.ayahRange}</span>
+                  </span>
+                  {isThirdSlot && readingBadgeEl}
+                </>
+              );
+            }
+
+            if (rawText) {
+              return (
+                <div className="flex items-center gap-[6px] min-w-0">
+                  <span
+                    className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate min-w-0"
+                    dir="auto"
+                  >
+                    {rawText.replace(/[()]/g, '').trim()}
+                  </span>
+                  {isThirdSlot && readingBadgeEl}
+                </div>
+              );
+            }
+
+            return (
+              <div className="flex items-center gap-[6px] min-w-0">
+                <span className="text-[#5B6478] italic font-normal text-xs sm:text-sm truncate group-hover/row:text-[#0E5C56]">
+                  {isTeacherMode ? (editableLabel || 'Click to select Surah...') : 'No homework set'}
+                </span>
+                {isThirdSlot && isTeacherMode && readingBadgeEl}
+              </div>
+            );
+          };
+
+          const renderDivider = () => (
+            <div
+              className="w-full border-t border-dashed border-[#B8860B]/20 sm:border-[#B8860B]/25 shrink-0 pointer-events-none"
+              aria-hidden="true"
+            />
+          );
+
+          return (
+            <>
+              {/* Portion 1: Hifz Homework */}
+              <div id={`hifz-row-${entry.id}`} className={rowGridClass}>
+                {isTeacherMode ? (
+                  <button
+                    id={`hifz-input-${entry.id}`}
+                    type="button"
+                    onClick={() => setPickerTarget('hifz')}
+                    className={`${contentColsClass} rounded-xl text-left transition-all hover:bg-[#0E5C56]/5 active:scale-[0.99] cursor-pointer group/row focus:outline-none`}
+                    title="اضغط لتغيير السورة والآيات (Click to change Surah & Ayahs)"
+                  >
+                    {renderPortionContent(parsedHifz, entry.hifzText, hifzSurah, false)}
+                  </button>
+                ) : (
+                  <div className={contentColsClass}>
+                    {renderPortionContent(parsedHifz, entry.hifzText, hifzSurah, false)}
+                  </div>
+                )}
+                <div className={badgeSlotClass}>
+                  {entry.hifzGrade !== null && entry.hifzGrade !== undefined && (
+                    <GradeBadge
+                      grade={entry.hifzGrade}
+                      editable={isTeacherMode}
+                      onChange={handleHifzGradeChange}
+                      idPrefix={`hifz-${entry.id}`}
+                    />
                   )}
                 </div>
               </div>
-            )}
 
-            {entry.hifzGrade !== null && entry.hifzGrade !== undefined && (
-              <div className="shrink-0 flex items-center justify-end">
-                <GradeBadge
-                  grade={entry.hifzGrade}
-                  editable={isTeacherMode}
-                  onChange={handleHifzGradeChange}
-                  idPrefix={`hifz-${entry.id}`}
-                />
-              </div>
-            )}
-          </div>
-
-        {/* Portion 2: Murajaa Homework (Shown if activeCount >= 2) */}
-        {activeCount >= 2 && (
-          <>
-            <div
-              className="w-full border-t border-dashed border-[#B8860B]/20 sm:border-[#B8860B]/25 my-0.5 sm:my-1 shrink-0 pointer-events-none"
-              aria-hidden="true"
-            />
-            <div
-              id={`murajaa-row-${entry.id}`}
-              className="flex items-center justify-between gap-1.5 sm:gap-2 w-full min-h-[28px] sm:min-h-[30px]"
-            >
-                {isTeacherMode ? (
-                  <button
-                    id={`murajaa-input-${entry.id}`}
-                    type="button"
-                    onClick={() => setPickerTarget('murajaa')}
-                    className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden py-1 px-1.5 -mx-1 rounded-xl text-left transition-all hover:bg-[#0E5C56]/5 active:scale-[0.99] cursor-pointer group/murajaa focus:outline-none"
-                    title="اضغط لتغيير السورة والآيات (Click to change Surah & Ayahs)"
-                  >
-                    {parsedMurajaa ? (
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[#1F2A3D] font-sans font-bold text-base sm:text-lg truncate leading-tight group-hover/murajaa:text-[#0E5C56] transition-colors" dir="rtl">
-                          {parsedMurajaa.surahName}
-                        </span>
-                        <span
-                          className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
-                            parsedMurajaa.isFullSurah || parsedMurajaa.ayahRange === 'كاملة'
-                              ? 'text-[#B8860B]'
-                              : 'text-[#1F2A3D]'
-                          }`}
-                          dir={parsedMurajaa.isFullSurah || parsedMurajaa.ayahRange === 'كاملة' ? 'rtl' : 'ltr'}
-                        >
-                          <span dir="ltr">{parsedMurajaa.ayahRange}</span>
-                        </span>
-                      </div>
-                    ) : cleanMurajaa ? (
-                      <span className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate" dir="auto">
-                        {cleanMurajaa.replace(/[()]/g, '').trim()}
-                      </span>
+              {/* Portion 2: Murajaa Homework (Shown if activeCount >= 2) */}
+              {activeCount >= 2 && (
+                <>
+                  {renderDivider()}
+                  <div id={`murajaa-row-${entry.id}`} className={rowGridClass}>
+                    {isTeacherMode ? (
+                      <button
+                        id={`murajaa-input-${entry.id}`}
+                        type="button"
+                        onClick={() => setPickerTarget('murajaa')}
+                        className={`${contentColsClass} rounded-xl text-left transition-all hover:bg-[#0E5C56]/5 active:scale-[0.99] cursor-pointer group/row focus:outline-none`}
+                        title="اضغط لتغيير السورة والآيات (Click to change Surah & Ayahs)"
+                      >
+                        {renderPortionContent(parsedMurajaa, cleanMurajaa, murajaaSurah, false)}
+                      </button>
                     ) : (
-                      <span className="text-[#5B6478] italic font-normal text-xs sm:text-sm group-hover/murajaa:text-[#0E5C56]">Click to select Surah...</span>
+                      <div className={contentColsClass}>
+                        {renderPortionContent(parsedMurajaa, cleanMurajaa, murajaaSurah, false)}
+                      </div>
                     )}
-                  </button>
-                ) : (
-                  <div className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden py-1">
-                    <div className="leading-tight flex items-center gap-2 whitespace-nowrap truncate min-w-0">
-                      {parsedMurajaa ? (
-                        <div className="flex items-center gap-2 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => murajaaSurah && setSelectedSurahInfo(murajaaSurah)}
-                            className="text-[#1F2A3D] hover:text-[#0E5C56] font-sans font-bold text-base sm:text-lg truncate leading-tight transition-colors cursor-pointer text-right"
-                            dir="rtl"
-                            title="معلومات السورة في المصحف"
-                          >
-                            {parsedMurajaa.surahName}
-                          </button>
-                          <span
-                            className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
-                              parsedMurajaa.isFullSurah || parsedMurajaa.ayahRange === 'كاملة'
-                                ? 'text-[#B8860B]'
-                               : 'text-[#1F2A3D]'
-                            }`}
-                            dir={parsedMurajaa.isFullSurah || parsedMurajaa.ayahRange === 'كاملة' ? 'rtl' : 'ltr'}
-                          >
-                            <span dir="ltr">{parsedMurajaa.ayahRange}</span>
-                          </span>
-                        </div>
-                      ) : cleanMurajaa ? (
-                        <span className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate" dir="auto">
-                          {cleanMurajaa.replace(/[()]/g, '').trim()}
-                        </span>
-                      ) : (
-                        <span className="text-[#5B6478] italic text-xs font-normal">No homework set</span>
+                    <div className={badgeSlotClass}>
+                      {entry.murajaaGrade !== null && entry.murajaaGrade !== undefined && (
+                        <GradeBadge
+                          grade={entry.murajaaGrade}
+                          editable={isTeacherMode}
+                          onChange={handleMurajaaGradeChange}
+                          idPrefix={`murajaa-${entry.id}`}
+                        />
                       )}
                     </div>
                   </div>
-                )}
+                </>
+              )}
 
-                {entry.murajaaGrade !== null && entry.murajaaGrade !== undefined && (
-                  <div className="shrink-0 flex items-center justify-end">
-                    <GradeBadge
-                      grade={entry.murajaaGrade}
-                      editable={isTeacherMode}
-                      onChange={handleMurajaaGradeChange}
-                      idPrefix={`murajaa-${entry.id}`}
-                    />
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-
-        {/* Portion 3: Third Homework Item - "Read at home" (Shown if activeCount >= 3) */}
-        {activeCount >= 3 && (
-          <>
-            <div
-              className="w-full border-t border-dashed border-[#B8860B]/20 sm:border-[#B8860B]/25 my-0.5 sm:my-1 shrink-0 pointer-events-none"
-              aria-hidden="true"
-            />
-            <div
-              id={`third-row-${entry.id}`}
-              className="flex items-center justify-between gap-1.5 sm:gap-2 w-full min-h-[28px] sm:min-h-[30px]"
-            >
-                {isTeacherMode ? (
-                  <button
-                    id={`third-input-${entry.id}`}
-                    type="button"
-                    onClick={() => setPickerTarget('third')}
-                    className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden py-1 px-1.5 -mx-1 rounded-xl text-left transition-all hover:bg-[#0E5C56]/5 active:scale-[0.99] cursor-pointer group/third focus:outline-none"
-                    title="اضغط لتغيير السورة والآيات (Click to change Surah & Ayahs)"
-                  >
-                    {parsedThird ? (
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[#1F2A3D] font-sans font-bold text-base sm:text-lg truncate leading-tight group-hover/third:text-[#0E5C56] transition-colors" dir="rtl">
-                          {parsedThird.surahName}
-                        </span>
-                        <span
-                          className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
-                            parsedThird.isFullSurah || parsedThird.ayahRange === 'كاملة'
-                              ? 'text-[#B8860B]'
-                              : 'text-[#1F2A3D]'
-                          }`}
-                          dir={parsedThird.isFullSurah || parsedThird.ayahRange === 'كاملة' ? 'rtl' : 'ltr'}
-                        >
-                          <span dir="ltr">{parsedThird.ayahRange}</span>
-                        </span>
-                      </div>
-                    ) : cleanThird ? (
-                      <span className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate" dir="auto">
-                        {cleanThird.replace(/[()]/g, '').trim()}
-                      </span>
+              {/* Portion 3: Third Homework Item - "Reading" (Shown if activeCount >= 3) */}
+              {activeCount >= 3 && (
+                <>
+                  {renderDivider()}
+                  <div id={`third-row-${entry.id}`} className={rowGridClass}>
+                    {isTeacherMode ? (
+                      <button
+                        id={`third-input-${entry.id}`}
+                        type="button"
+                        onClick={() => setPickerTarget('third')}
+                        className={`${contentColsClass} rounded-xl text-left transition-all hover:bg-[#0E5C56]/5 active:scale-[0.99] cursor-pointer group/row focus:outline-none`}
+                        title="اضغط لتغيير السورة والآيات (Click to change Surah & Ayahs)"
+                      >
+                        {renderPortionContent(parsedThird, cleanThird, thirdSurah, true)}
+                      </button>
                     ) : (
-                      <span className="text-[#5B6478] italic font-normal text-xs sm:text-sm group-hover/third:text-[#0E5C56]">Click to select Surah...</span>
+                      <div className={contentColsClass}>
+                        {renderPortionContent(parsedThird, cleanThird, thirdSurah, true)}
+                      </div>
                     )}
-                  </button>
-                ) : (
-                  <div className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden py-1">
-                    <div className="leading-tight flex items-center gap-2 whitespace-nowrap truncate min-w-0">
-                      {parsedThird ? (
-                        <div className="flex items-center gap-2 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => thirdSurah && setSelectedSurahInfo(thirdSurah)}
-                            className="text-[#1F2A3D] hover:text-[#0E5C56] font-sans font-bold text-base sm:text-lg truncate leading-tight transition-colors cursor-pointer text-right"
-                            dir="rtl"
-                            title="معلومات السورة في المصحف"
-                          >
-                            {parsedThird.surahName}
-                          </button>
-                          <span
-                            className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
-                              parsedThird.isFullSurah || parsedThird.ayahRange === 'كاملة'
-                                ? 'text-[#B8860B]'
-                                : 'text-[#1F2A3D]'
-                            }`}
-                            dir={parsedThird.isFullSurah || parsedThird.ayahRange === 'كاملة' ? 'rtl' : 'ltr'}
-                          >
-                            <span dir="ltr">{parsedThird.ayahRange}</span>
-                          </span>
-                        </div>
-                      ) : cleanThird ? (
-                        <span className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate" dir="auto">
-                          {cleanThird.replace(/[()]/g, '').trim()}
-                        </span>
-                      ) : (
-                        <span className="text-[#5B6478] italic text-xs font-normal">No homework set</span>
+                    <div className={badgeSlotClass}>
+                      <button
+                        type="button"
+                        onClick={isTeacherMode ? handleToggleThirdDone : undefined}
+                        disabled={!isTeacherMode}
+                        className={`w-[66px] sm:w-[78px] md:w-[84px] h-[26px] sm:h-[30px] md:h-[34px] px-1 rounded-full text-[11.5px] sm:text-[13px] font-bold font-sans transition-all inline-flex items-center justify-center whitespace-nowrap ${
+                          isThirdDone
+                            ? 'bg-[#E5E7EB] text-[#374151] shadow-2xs'
+                            : 'border border-dashed border-gray-300 text-gray-400'
+                        } ${isTeacherMode ? 'cursor-pointer hover:opacity-85 active:scale-95' : 'cursor-default'}`}
+                        title={
+                          isTeacherMode
+                            ? isThirdDone
+                              ? 'اضغط لتغيير الحالة إلى (—)'
+                              : 'اضغط للتعليم كمنجز (Done)'
+                            : isThirdDone
+                            ? 'تمت القراءة (Done)'
+                            : 'لم تكتمل القراءة بعد (—)'
+                        }
+                      >
+                        {isThirdDone ? 'Done' : '—'}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Portion 4: Fourth Homework Item (Shown if activeCount >= 4) */}
+              {activeCount >= 4 && (
+                <>
+                  {renderDivider()}
+                  <div id={`fourth-row-${entry.id}`} className={rowGridClass}>
+                    {isTeacherMode ? (
+                      <button
+                        id={`fourth-input-${entry.id}`}
+                        type="button"
+                        onClick={() => setPickerTarget('fourth')}
+                        className={`${contentColsClass} rounded-xl text-left transition-all hover:bg-[#0E5C56]/5 active:scale-[0.99] cursor-pointer group/row focus:outline-none`}
+                        title="اضغط لتغيير السورة والآيات (Click to change Surah & Ayahs)"
+                      >
+                        {renderPortionContent(parsedFourth, cleanFourth, undefined, false)}
+                      </button>
+                    ) : (
+                      <div className={contentColsClass}>
+                        {renderPortionContent(parsedFourth, cleanFourth, undefined, false)}
+                      </div>
+                    )}
+                    <div className={badgeSlotClass}>
+                      {entry.fourthGrade !== null && entry.fourthGrade !== undefined && (
+                        <GradeBadge
+                          grade={entry.fourthGrade ?? null}
+                          editable={isTeacherMode}
+                          onChange={handleFourthGradeChange}
+                          idPrefix={`fourth-${entry.id}`}
+                        />
                       )}
                     </div>
                   </div>
-                )}
-
-                {/* Third slot type is "Read at home": no grade selector. Shows gray pill with "Done" or "—". Tapping toggles between "—" and "Done" by editor */}
-                <div className="shrink-0 flex items-center justify-end">
-                  <button
-                    type="button"
-                    onClick={isTeacherMode ? handleToggleThirdDone : undefined}
-                    disabled={!isTeacherMode}
-                    className={`h-7 px-3 rounded-full text-xs font-bold font-sans transition-all flex items-center justify-center ${
-                      isThirdDone
-                        ? 'bg-[#E5E7EB] text-[#374151] shadow-2xs'
-                        : 'border border-dashed border-gray-300 text-gray-400'
-                    } ${isTeacherMode ? 'cursor-pointer hover:opacity-85 active:scale-95' : 'cursor-default'}`}
-                    title={
-                      isTeacherMode
-                        ? isThirdDone
-                          ? 'اضغط لتغيير الحالة إلى (—)'
-                          : 'اضغط للتعليم كمنجز (Done)'
-                        : isThirdDone
-                        ? 'تمت القراءة (Done)'
-                        : 'لم تكتمل القراءة بعد (—)'
-                    }
-                  >
-                    {isThirdDone ? 'Done' : '—'}
-                  </button>
-                </div>
-              </div>
+                </>
+              )}
             </>
-          )}
-
-        {/* Portion 4: Fourth Homework Item (Shown if activeCount >= 4) */}
-        {activeCount >= 4 && (
-          <>
-            <div
-              className="w-full border-t border-dashed border-[#B8860B]/20 sm:border-[#B8860B]/25 my-0.5 sm:my-1 shrink-0 pointer-events-none"
-              aria-hidden="true"
-            />
-            <div
-              id={`fourth-row-${entry.id}`}
-              className="flex items-center justify-between gap-1.5 sm:gap-2 w-full min-h-[28px] sm:min-h-[30px]"
-            >
-                {isTeacherMode ? (
-                  <button
-                    id={`fourth-input-${entry.id}`}
-                    type="button"
-                    onClick={() => setPickerTarget('fourth')}
-                    className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden py-1 px-1.5 -mx-1 rounded-xl text-left transition-all hover:bg-[#0E5C56]/5 active:scale-[0.99] cursor-pointer group/fourth focus:outline-none"
-                    title="اضغط لتغيير السورة والآيات (Click to change Surah & Ayahs)"
-                  >
-                    {parsedFourth ? (
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[#1F2A3D] font-sans font-bold text-base sm:text-lg truncate leading-tight group-hover/fourth:text-[#0E5C56] transition-colors" dir="rtl">
-                          {parsedFourth.surahName}
-                        </span>
-                        <span
-                          className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
-                            parsedFourth.isFullSurah || parsedFourth.ayahRange === 'كاملة'
-                              ? 'text-[#B8860B]'
-                              : 'text-[#1F2A3D]'
-                          }`}
-                          dir={parsedFourth.isFullSurah || parsedFourth.ayahRange === 'كاملة' ? 'rtl' : 'ltr'}
-                        >
-                          <span dir="ltr">{parsedFourth.ayahRange}</span>
-                        </span>
-                      </div>
-                    ) : cleanFourth ? (
-                      <span className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate" dir="auto">
-                        {cleanFourth.replace(/[()]/g, '').trim()}
-                      </span>
-                    ) : (
-                      <span className="text-[#5B6478] italic font-normal text-xs sm:text-sm group-hover/fourth:text-[#0E5C56]">Click to select Surah...</span>
-                    )}
-                  </button>
-                ) : (
-                  <div className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden py-1">
-                    <div className="leading-tight flex items-center gap-2 whitespace-nowrap truncate min-w-0">
-                      {parsedFourth ? (
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-[#1F2A3D] font-sans font-bold text-base sm:text-lg truncate leading-tight" dir="rtl">
-                            {parsedFourth.surahName}
-                          </span>
-                          <span
-                            className={`px-2.5 sm:px-3 py-0.5 rounded-full bg-slate-100 font-bold text-sm sm:text-base tabular-nums leading-none tracking-tight shrink-0 shadow-2xs ${
-                              parsedFourth.isFullSurah || parsedFourth.ayahRange === 'كاملة'
-                                ? 'text-[#B8860B]'
-                                : 'text-[#1F2A3D]'
-                            }`}
-                            dir={parsedFourth.isFullSurah || parsedFourth.ayahRange === 'كاملة' ? 'rtl' : 'ltr'}
-                          >
-                            <span dir="ltr">{parsedFourth.ayahRange}</span>
-                          </span>
-                        </div>
-                      ) : cleanFourth ? (
-                        <span className="text-[#1F2A3D] font-sans font-medium text-sm sm:text-base truncate" dir="auto">
-                          {cleanFourth.replace(/[()]/g, '').trim()}
-                        </span>
-                      ) : (
-                        <span className="text-[#5B6478] italic text-xs font-normal">No homework set</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {entry.fourthGrade !== null && entry.fourthGrade !== undefined && (
-                  <div className="shrink-0 flex items-center justify-end">
-                    <GradeBadge
-                      grade={entry.fourthGrade ?? null}
-                      editable={isTeacherMode}
-                      onChange={handleFourthGradeChange}
-                      idPrefix={`fourth-${entry.id}`}
-                    />
-                  </div>
-                )}
-              </div>
-            </>
-          )}
+          );
+        })()}
       </div>
 
       {/* Centered Modal Editor Dialog when a homework portion is selected */}
@@ -860,7 +984,7 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
               : pickerTarget === 'murajaa'
               ? 'Review'
               : pickerTarget === 'third'
-              ? 'Read at home (قراءة منزلية)'
+              ? 'just Reading'
               : '4th Task'
           }
           currentTaskType={pickerTarget === 'third' ? 'third' : pickerTarget === 'murajaa' ? 'murajaa' : 'hifz'}
@@ -899,8 +1023,8 @@ export const HomeworkRow: React.FC<HomeworkRowProps> = React.memo(({
           }
           onSave={handlePickerSelect}
           onClose={() => setPickerTarget(null)}
-          studentSurahRatings={studentSurahRatings}
-          onUpdateSurahStatus={onUpdateSurahStatus}
+          studentSurahRatings={pickerTarget === 'third' ? undefined : studentSurahRatings}
+          onUpdateSurahStatus={pickerTarget === 'third' ? undefined : onUpdateSurahStatus}
           isTeacherMode={isTeacherMode}
         />
       )}
